@@ -21,6 +21,7 @@
     const { Common, findStore } = window.Vencord.Webpack;
     const { FluxDispatcher, SelectedChannelStore, UserStore, ChannelStore } = Common;
     const VoiceStateStore = findStore("VoiceStateStore");
+    const PopoutWindowStore = findStore("PopoutWindowStore");
 
     const speakingUsers = new Set();
     let lastPayload = "";
@@ -144,14 +145,32 @@
         return null;
     }
 
+    function getActiveVideos() {
+        const docs = [document];
+        try {
+            const popout = PopoutWindowStore?.getWindow?.("DISCORD_CHANNEL_CALL_POPOUT");
+            if (popout?.document) docs.push(popout.document);
+            const allKeys = PopoutWindowStore?.getWindowKeys?.() || [];
+            for (const k of allKeys) {
+                const w = PopoutWindowStore?.getWindow?.(k);
+                if (w?.document && !docs.includes(w.document)) docs.push(w.document);
+            }
+        } catch {}
+        const videos = [];
+        for (const d of docs) {
+            for (const v of Array.from(d.querySelectorAll("video"))) {
+                if (v.readyState >= 2 && v.videoWidth > 0 && v.videoHeight > 0) videos.push(v);
+            }
+        }
+        return videos;
+    }
+
     function captureAndSendFrames() {
         if (!overlayOnline || !camCfg.show_cameras) return;
         const activeCamUsers = lastParticipants.filter((p) => p.camera_on);
         if (activeCamUsers.length === 0) return;
 
-        const videos = Array.from(document.querySelectorAll("video")).filter(
-            (v) => v.readyState >= 2 && v.videoWidth > 0 && v.videoHeight > 0
-        );
+        const videos = getActiveVideos();
         if (videos.length === 0) return;
 
         const fw = canvas.width;

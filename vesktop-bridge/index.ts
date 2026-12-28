@@ -18,6 +18,7 @@ const settings = definePluginSettings({
 });
 
 const VoiceStateStore = findStoreLazy("VoiceStateStore");
+const PopoutWindowStore = findStoreLazy("PopoutWindowStore");
 
 interface BridgeUser {
     id: string;
@@ -184,6 +185,34 @@ function matchVideoToUserId(video: HTMLVideoElement, activeCamUsers: BridgeUser[
     return null;
 }
 
+function getActiveVideos(): HTMLVideoElement[] {
+    const docs: Document[] = [document];
+    try {
+        const popout = PopoutWindowStore?.getWindow?.("DISCORD_CHANNEL_CALL_POPOUT");
+        if (popout?.document) docs.push(popout.document);
+        // Also check any other open Discord popout keys just in case
+        const allKeys: string[] = PopoutWindowStore?.getWindowKeys?.() ?? [];
+        for (const k of allKeys) {
+            const w = PopoutWindowStore?.getWindow?.(k);
+            if (w?.document && !docs.includes(w.document)) {
+                docs.push(w.document);
+            }
+        }
+    } catch {
+        // ignore if store isn't ready
+    }
+
+    const videos: HTMLVideoElement[] = [];
+    for (const d of docs) {
+        for (const v of Array.from(d.querySelectorAll("video"))) {
+            if (v.readyState >= 2 && v.videoWidth > 0 && v.videoHeight > 0) {
+                videos.push(v);
+            }
+        }
+    }
+    return videos;
+}
+
 function captureAndSendFrames() {
     if (!overlayOnline || !camCfg.show_cameras) return;
     const activeCamUsers = lastParticipants.filter(p => p.camera_on);
@@ -192,9 +221,7 @@ function captureAndSendFrames() {
     ensureCanvas();
     if (!canvas || !ctx) return;
 
-    const videos = Array.from(document.querySelectorAll("video")).filter(
-        v => v.readyState >= 2 && v.videoWidth > 0 && v.videoHeight > 0
-    );
+    const videos = getActiveVideos();
     if (videos.length === 0) return;
 
     const used = new Set<string>();
