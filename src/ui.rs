@@ -443,6 +443,33 @@ pub fn build_overlay_window(
     }
 }
 
+const VESKTOP_BRIDGE_SNIPPET: &str = include_str!("../vesktop-bridge/console-snippet.js");
+
+fn check_bridge_status(port: u16) -> &'static str {
+    let url = format!("http://127.0.0.1:{port}/health");
+    let agent = ureq::AgentBuilder::new()
+        .timeout(Duration::from_millis(350))
+        .build();
+    match agent.get(&url).call() {
+        Ok(resp) => {
+            if let Ok(json) = serde_json::from_reader::<_, serde_json::Value>(resp.into_reader()) {
+                if json
+                    .get("vesktop_connected")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false)
+                {
+                    "🟢 Vesktop conectado en vivo"
+                } else {
+                    "🟡 Overlay activo — esperando Vesktop"
+                }
+            } else {
+                "🟡 Overlay activo — esperando Vesktop"
+            }
+        }
+        Err(_) => "⚪ Overlay no iniciado (abre Bunny Overlay primero)",
+    }
+}
+
 pub fn build_settings_window(app: &Application) {
     let initial = OverlayConfig::load_or_create();
     let _ = OverlayConfig::ensure_custom_css_template();
@@ -474,6 +501,62 @@ pub fn build_settings_window(app: &Application) {
     sub.set_wrap(true);
     sub.set_halign(Align::Start);
     container.append(&sub);
+
+    // Connect with Vesktop card (live status + 1-click copy + 3-step guide)
+    let connect_box = GtkBox::new(GtkOrientation::Vertical, 6);
+    connect_box.set_margin_top(4);
+    connect_box.set_margin_bottom(8);
+    container.append(&connect_box);
+
+    let live_status_lbl = Label::new(Some("Comprobando estado del overlay..."));
+    live_status_lbl.set_halign(Align::Start);
+    connect_box.append(&live_status_lbl);
+
+    let connect_btn = Button::with_label("Conectar con Vesktop (copiar bridge)");
+    connect_btn.add_css_class("suggested-action");
+    connect_box.append(&connect_btn);
+
+    let steps_lbl = Label::new(Some(
+        "1. Abre Vesktop y presiona Ctrl+Shift+I\n2. Ve a la pestaña Console\n3. Pega con Ctrl+V y presiona Enter",
+    ));
+    steps_lbl.set_wrap(true);
+    steps_lbl.set_halign(Align::Start);
+    connect_box.append(&steps_lbl);
+
+    let connect_btn_c = connect_btn.clone();
+    connect_btn.connect_clicked(move |_| {
+        if let Some(display) = gdk::Display::default() {
+            display.clipboard().set_text(VESKTOP_BRIDGE_SNIPPET);
+            connect_btn_c.set_label("¡Copiado! Pégalo en Vesktop (Console)");
+            let btn_reset = connect_btn_c.clone();
+            glib::timeout_add_local_once(Duration::from_secs(3), move || {
+                btn_reset.set_label("Conectar con Vesktop (copiar bridge)");
+            });
+        }
+    });
+
+    // Poll /health in a background thread so the UI never blocks
+    let (status_tx, status_rx) = std::sync::mpsc::channel::<&'static str>();
+    let bridge_port = initial.bridge_port;
+    let poll_status = move || {
+        let tx = status_tx.clone();
+        thread::spawn(move || {
+            let _ = tx.send(check_bridge_status(bridge_port));
+        });
+    };
+    poll_status();
+    glib::timeout_add_local(Duration::from_secs(2), move || {
+        poll_status();
+        glib::ControlFlow::Continue
+    });
+
+    let live_status_c = live_status_lbl.clone();
+    glib::timeout_add_local(Duration::from_millis(250), move || {
+        while let Ok(text) = status_rx.try_recv() {
+            live_status_c.set_text(text);
+        }
+        glib::ControlFlow::Continue
+    });
 
     // Visual 3x3 position selector (live updates config.toml)
     let pos_heading = Label::new(Some("Posición en pantalla (clic para mover al instante)"));

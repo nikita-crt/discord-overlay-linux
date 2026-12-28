@@ -4,9 +4,18 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+fn now_unix_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
 
 /// Latest JPEG frame bytes per Discord user_id, plus a monotonic version counter.
 pub type FrameStore = Arc<Mutex<(u64, HashMap<String, Vec<u8>>)>>;
@@ -192,6 +201,7 @@ fn handle_client(
     tx: &Sender<OverlayState>,
     frames: &FrameStore,
     cam_settings: &CameraSettingsStore,
+    last_seen: &AtomicU64,
     addr_label: &str,
 ) {
     let Some((method, path, body)) = read_http_request(&mut stream) else {
@@ -204,7 +214,22 @@ fn handle_client(
     }
 
     if method == "GET" && path == "/health" {
-        write_http_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+        let last = last_seen.load(Ordering::Relaxed);
+        let now = now_unix_secs();
+        let secs = if last == 0 {
+            None
+        } else {
+            Some(now.saturating_sub(last))
+        };
+        let connected = secs.map(|s| s <= 10).unwrap_or(false);
+        let json = match secs {
+            Some(s) => format!(
+                r#"{{"ok":true,"vesktop_connected":{connected},"seconds_since_last_state":{s}}}"#
+            ),
+            None => r#"{"ok":true,"vesktop_connected":false,"seconds_since_last_state":null}"#
+                .to_string(),
+        };
+        write_http_response(&mut stream, "200 OK", &json);
         return;
     }
 
@@ -224,6 +249,7 @@ fn handle_client(
     if method == "POST" && path == "/state" {
         match serde_json::from_str::<BridgePayload>(&body) {
             Ok(payload) => {
+                last_seen.store(now_unix_secs(), Ordering::Relaxed);
                 // Drop cached camera frames for users who left or turned off their camera.
                 if let Ok(mut guard) = frames.lock() {
                     let active_cams: std::collections::HashSet<&str> = payload
@@ -332,9 +358,10 @@ pub fn spawn_bridge_server(
         };
 
         let label = format!("bridge:{port}");
+        let last_seen = Arc::new(AtomicU64::new(0));
         for incoming in listener.incoming() {
             if let Ok(stream) = incoming {
-                handle_client(stream, &tx, &frames, &cam_settings, &label);
+                handle_client(stream, &tx, &frames, &cam_settings, &last_seen, &label);
             }
         }
     });
