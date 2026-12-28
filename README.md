@@ -67,6 +67,14 @@ For a permanent Vencord UserPlugin (no DevTools paste needed), run:
 ```
 *(Requires `git`, `nodejs`, and `pnpm`. After restarting Vesktop, enable **BunnyOverlayBridge** in `User Settings → Vencord → Plugins`.)*
 
+### Prevent cameras from freezing when Vesktop is in the background (Wayland)
+On Wayland compositors (`niri`, Sway, Hyprland), Electron/Chromium pauses hidden `<video>` elements and throttles timers. Add these flags to `~/.config/vesktop-flags.conf` (and restart Vesktop):
+```
+--disable-renderer-backgrounding
+--disable-background-timer-throttling
+--disable-backgrounding-occluded-windows
+```
+
 ### Autostart on `niri` (optional)
 Add to `~/.config/niri/config.kdl`:
 ```kdl
