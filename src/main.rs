@@ -15,13 +15,14 @@ const APP_ID: &str = "io.github.nikita_crt.BunnyOverlay";
 
 fn print_help() {
     println!(
-        "Bunny Overlay — Overlay de voz y cámaras en Wayland para Vesktop/Discord
+        "Bunny Overlay — Overlay de voz y cámaras en Wayland para Vesktop/Vencord
 
 Uso:
-  discord-overlay-linux              Inicia el overlay (bridge local en 127.0.0.1:17420)
+  discord-overlay-linux              Abre el panel de control e inicia el overlay automáticamente
+  discord-overlay-linux --overlay    Ejecuta solo el overlay en segundo plano (sin ventana de panel)
+  discord-overlay-linux --settings   Abre solo el panel de personalización visual
   discord-overlay-linux --ipc        Usa Discord RPC/IPC con OAuth2 en vez del bridge
   discord-overlay-linux --demo       Modo demo (usuarios ficticios para probar estilos)
-  discord-overlay-linux --settings   Abre el panel de personalización visual
   discord-overlay-linux --print-config Muestra la ruta y el config.toml actual
   discord-overlay-linux --help       Muestra esta ayuda
 "
@@ -31,8 +32,10 @@ Uso:
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let demo_mode = args.iter().any(|a| a == "--demo");
-    let settings_mode = args.iter().any(|a| a == "--settings");
+    let settings_only = args.iter().any(|a| a == "--settings");
+    let overlay_flag = args.iter().any(|a| a == "--overlay");
     let ipc_mode = args.iter().any(|a| a == "--ipc");
+    let panel_mode = settings_only || (!overlay_flag && !demo_mode && !ipc_mode);
 
     if args.iter().any(|a| a == "--help" || a == "-h") {
         print_help();
@@ -49,13 +52,13 @@ fn main() {
         return;
     }
 
-    let app_id = if settings_mode {
+    let app_id = if panel_mode {
         "io.github.nikita_crt.BunnyOverlay.Settings"
     } else {
         APP_ID
     };
 
-    let flags = if settings_mode || demo_mode {
+    let flags = if panel_mode || demo_mode {
         ApplicationFlags::NON_UNIQUE
     } else {
         ApplicationFlags::FLAGS_NONE
@@ -67,8 +70,8 @@ fn main() {
         .build();
 
     app.connect_activate(move |app| {
-        if settings_mode {
-            ui::build_settings_window(app);
+        if panel_mode {
+            ui::build_settings_window(app, !settings_only);
             return;
         }
 

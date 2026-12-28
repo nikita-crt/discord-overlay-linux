@@ -660,6 +660,18 @@ fn is_autostart_enabled() -> bool {
     autostart_desktop_path().exists()
 }
 
+fn current_launch_exe() -> String {
+    // Prefer $APPIMAGE so autostart and child launches survive AppImage FUSE unmounts
+    if let Ok(appimage) = std::env::var("APPIMAGE") {
+        if !appimage.trim().is_empty() {
+            return appimage;
+        }
+    }
+    std::env::current_exe()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|_| "discord-overlay".to_string())
+}
+
 fn set_autostart_enabled(enabled: bool) -> Result<(), String> {
     let path = autostart_desktop_path();
     if !enabled {
@@ -671,11 +683,9 @@ fn set_autostart_enabled(enabled: bool) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("No se pudo crear autostart dir: {e}"))?;
     }
-    let exe = std::env::current_exe()
-        .map(|p| p.display().to_string())
-        .unwrap_or_else(|_| "discord-overlay".to_string());
+    let exe = current_launch_exe();
     let desktop = format!(
-        "[Desktop Entry]\nType=Application\nName=Bunny Overlay\nComment=Wayland voice and live camera overlay\nExec={exe}\nIcon=io.github.nikita_crt.BunnyOverlay\nTerminal=false\nCategories=Network;Utility;\n"
+        "[Desktop Entry]\nType=Application\nName=Bunny Overlay\nComment=Wayland voice and live camera overlay\nExec=\"{exe}\" --overlay\nIcon=io.github.nikita_crt.BunnyOverlay\nTerminal=false\nCategories=Utility;\n"
     );
     std::fs::write(&path, desktop).map_err(|e| format!("No se pudo escribir autostart: {e}"))
 }
@@ -741,7 +751,7 @@ fn check_bridge_status(port: u16) -> (bool, &'static str) {
     }
 }
 
-pub fn build_settings_window(app: &Application) {
+pub fn build_settings_window(app: &Application, auto_start_overlay: bool) {
     let initial = OverlayConfig::load_or_create();
     let _ = OverlayConfig::ensure_custom_css_template();
 
@@ -805,6 +815,23 @@ pub fn build_settings_window(app: &Application) {
     let child_proc: Rc<RefCell<Option<std::process::Child>>> = Rc::new(RefCell::new(None));
     let overlay_running = Rc::new(RefCell::new(false));
 
+    // When opened normally (without --settings), auto-start the overlay in the background
+    // so new users never need to touch a terminal or click twice.
+    if auto_start_overlay {
+        let (already_online, _) = check_bridge_status(initial.bridge_port);
+        if !already_online {
+            if let Ok(exe) = std::env::current_exe() {
+                if let Ok(child) = std::process::Command::new(exe).arg("--overlay").spawn() {
+                    *child_proc.borrow_mut() = Some(child);
+                    *overlay_running.borrow_mut() = true;
+                    toggle_overlay_btn.set_label("Detener Overlay");
+                    toggle_overlay_btn.add_css_class("destructive-action");
+                    live_status_lbl.set_text("🟡 Iniciando overlay...");
+                }
+            }
+        }
+    }
+
     {
         let child_c = child_proc.clone();
         let running_c = overlay_running.clone();
@@ -818,7 +845,7 @@ pub fn build_settings_window(app: &Application) {
                     let _ = child.wait();
                 } else {
                     let _ = std::process::Command::new("pkill")
-                        .args(["-f", "discord-overlay-linux$"])
+                        .args(["-f", "--overlay"])
                         .status();
                 }
                 *running_c.borrow_mut() = false;
@@ -826,7 +853,7 @@ pub fn build_settings_window(app: &Application) {
                 btn_c.remove_css_class("destructive-action");
                 status_c.set_text("⚪ Overlay detenido");
             } else if let Ok(exe) = std::env::current_exe() {
-                match std::process::Command::new(exe).spawn() {
+                match std::process::Command::new(exe).arg("--overlay").spawn() {
                     Ok(child) => {
                         *child_c.borrow_mut() = Some(child);
                         *running_c.borrow_mut() = true;

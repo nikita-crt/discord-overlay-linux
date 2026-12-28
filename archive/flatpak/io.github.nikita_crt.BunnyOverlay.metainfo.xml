@@ -26,6 +26,11 @@
   <url type="homepage">https://github.com/nikita-crt/discord-overlay-linux</url>
   <url type="bugtracker">https://github.com/nikita-crt/discord-overlay-linux/issues</url>
   <releases>
+    <release version="0.3.2" date="2026-12-28">
+      <description>
+        <p>Zero-terminal default launch: opening Bunny Overlay (including the AppImage from an app launcher) now immediately opens the control panel and auto-starts the overlay in the background. Added explicit --overlay flag and AppImage-safe autostart handling.</p>
+      </description>
+    </release>
     <release version="0.3.1" date="2026-12-28">
       <description>
         <p>Major performance and stability update: in-place camera texture updates (zero flicker), concurrent HTTP bridge with timeouts, bulletproof 1-to-1 video matching fallback, auto-clear when Vesktop disconnects, and Wayland background throttling docs.</p>
