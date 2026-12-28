@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 fn now_unix_secs() -> u64 {
     SystemTime::now()
@@ -204,6 +204,8 @@ fn handle_client(
     last_seen: &AtomicU64,
     addr_label: &str,
 ) {
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
     let Some((method, path, body)) = read_http_request(&mut stream) else {
         return;
     };
@@ -306,6 +308,7 @@ fn handle_client(
         match serde_json::from_str::<FramePayload>(&body) {
             Ok(frame) => {
                 if let Some(jpeg) = decode_base64(&frame.jpeg_base64) {
+                    last_seen.store(now_unix_secs(), Ordering::Relaxed);
                     if let Ok(mut guard) = frames.lock() {
                         guard.0 = guard.0.wrapping_add(1);
                         guard.1.insert(frame.user_id, jpeg);
@@ -361,7 +364,14 @@ pub fn spawn_bridge_server(
         let last_seen = Arc::new(AtomicU64::new(0));
         for incoming in listener.incoming() {
             if let Ok(stream) = incoming {
-                handle_client(stream, &tx, &frames, &cam_settings, &last_seen, &label);
+                let tx = tx.clone();
+                let frames = frames.clone();
+                let cam_settings = cam_settings.clone();
+                let last_seen = last_seen.clone();
+                let label = label.clone();
+                thread::spawn(move || {
+                    handle_client(stream, &tx, &frames, &cam_settings, &last_seen, &label);
+                });
             }
         }
     });

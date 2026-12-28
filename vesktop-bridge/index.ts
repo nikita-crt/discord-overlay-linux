@@ -227,6 +227,7 @@ function captureAndSendFrames() {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ user_id: userId, jpeg_base64: jpegBase64 }),
+                signal: AbortSignal.timeout(1000),
             })
                 .catch(() => {})
                 .finally(() => sendingFrame.delete(userId));

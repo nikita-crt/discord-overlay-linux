@@ -14,6 +14,7 @@ use gtk4::{
 };
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::mpsc::Receiver;
 use std::thread;
@@ -145,6 +146,7 @@ fn build_participant_widget(
     p: &VoiceParticipant,
     cfg: &OverlayConfig,
     frames: &FrameStore,
+    cam_pictures: &mut HashMap<String, Picture>,
 ) -> GtkBox {
     let maybe_frame = if cfg.show_cameras && p.camera_on {
         frames
@@ -181,6 +183,7 @@ fn build_participant_widget(
             pic.set_size_request(cw, ch);
             pic.set_can_shrink(true);
             pic.set_content_fit(gtk4::ContentFit::Cover);
+            cam_pictures.insert(p.id.clone(), pic.clone());
             cam_frame.append(&pic);
             card.append(&cam_frame);
 
@@ -311,7 +314,9 @@ fn render_state(
     state: &OverlayState,
     cfg: &OverlayConfig,
     frames: &FrameStore,
+    cam_pictures: &mut HashMap<String, Picture>,
 ) {
+    cam_pictures.clear();
     clear_box(container);
 
     let gtk_orient = match cfg.orientation {
@@ -361,8 +366,41 @@ fn render_state(
 
     window.set_visible(true);
     for p in visible {
-        container.append(&build_participant_widget(p, cfg, frames));
+        container.append(&build_participant_widget(p, cfg, frames, cam_pictures));
     }
+}
+
+fn update_camera_textures_in_place(
+    state: &OverlayState,
+    cfg: &OverlayConfig,
+    frames: &FrameStore,
+    cam_pictures: &HashMap<String, Picture>,
+) -> bool {
+    if !cfg.show_cameras {
+        return true;
+    }
+    let guard = match frames.lock() {
+        Ok(g) => g,
+        Err(_) => return false,
+    };
+
+    // If any visible user with a frame doesn't yet have a Picture widget, request a full rebuild.
+    for p in &state.participants {
+        if !p.camera_on || (cfg.only_show_speaking && !p.speaking) {
+            continue;
+        }
+        if let Some(jpeg_bytes) = guard.1.get(&p.id) {
+            if let Some(pic) = cam_pictures.get(&p.id) {
+                let bytes = glib::Bytes::from(jpeg_bytes);
+                if let Ok(texture) = gdk::Texture::from_bytes(&bytes) {
+                    pic.set_paintable(Some(&texture));
+                }
+            } else {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 pub fn build_overlay_window(
@@ -408,6 +446,7 @@ pub fn build_overlay_window(
     let state_rc = Rc::new(RefCell::new(initial_state.clone()));
     let stamp_rc = Rc::new(RefCell::new(OverlayConfig::last_modified_stamp()));
     let frame_ver_rc = Rc::new(RefCell::new(0u64));
+    let cam_pics_rc: Rc<RefCell<HashMap<String, Picture>>> = Rc::new(RefCell::new(HashMap::new()));
 
     // Allow dragging the overlay directly with the mouse while "Vista de posición" is active.
     let drag = GestureDrag::new();
@@ -469,7 +508,14 @@ pub fn build_overlay_window(
 
     window.add_controller(drag);
 
-    render_state(&root, &window, &initial_state, &initial_cfg, &frames);
+    render_state(
+        &root,
+        &window,
+        &initial_state,
+        &initial_cfg,
+        &frames,
+        &mut cam_pics_rc.borrow_mut(),
+    );
 
     window.connect_realize({
         let cfg_rc = cfg_rc.clone();
@@ -492,19 +538,21 @@ pub fn build_overlay_window(
     let frames_c = frames.clone();
     let frame_ver_c = frame_ver_rc.clone();
     let cam_settings_c = cam_settings.clone();
+    let cam_pics_c = cam_pics_rc.clone();
 
     glib::timeout_add_local(Duration::from_millis(16), move || {
-        let mut needs_render = false;
+        let mut needs_rebuild = false;
+        let mut frames_updated = false;
 
         while let Ok(new_state) = rx.try_recv() {
             *state_c.borrow_mut() = new_state;
-            needs_render = true;
+            needs_rebuild = true;
         }
 
         if let Ok(guard) = frames_c.lock() {
             if guard.0 != *frame_ver_c.borrow() {
                 *frame_ver_c.borrow_mut() = guard.0;
-                needs_render = true;
+                frames_updated = true;
             }
         }
 
@@ -520,11 +568,29 @@ pub fn build_overlay_window(
                 *cs = CameraSettings::from(&new_cfg);
             }
             *cfg_c.borrow_mut() = new_cfg;
-            needs_render = true;
+            needs_rebuild = true;
         }
 
-        if needs_render {
-            render_state(&root_c, &win_c, &state_c.borrow(), &cfg_c.borrow(), &frames_c);
+        if !needs_rebuild && frames_updated {
+            if !update_camera_textures_in_place(
+                &state_c.borrow(),
+                &cfg_c.borrow(),
+                &frames_c,
+                &cam_pics_c.borrow(),
+            ) {
+                needs_rebuild = true;
+            }
+        }
+
+        if needs_rebuild {
+            render_state(
+                &root_c,
+                &win_c,
+                &state_c.borrow(),
+                &cfg_c.borrow(),
+                &frames_c,
+                &mut cam_pics_c.borrow_mut(),
+            );
         }
 
         glib::ControlFlow::Continue
@@ -537,6 +603,7 @@ pub fn build_overlay_window(
         let cfg_d = cfg_rc;
         let state_d = state_rc;
         let frames_d = frames;
+        let cam_pics_d = cam_pics_rc;
         let idx = Rc::new(RefCell::new(0usize));
 
         glib::timeout_add_local(Duration::from_millis(1800), move || {
@@ -547,7 +614,14 @@ pub fn build_overlay_window(
                     p.speaking = i == cur;
                 }
                 *idx.borrow_mut() = cur + 1;
-                render_state(&root_d, &win_d, &st, &cfg_d.borrow(), &frames_d);
+                render_state(
+                    &root_d,
+                    &win_d,
+                    &st,
+                    &cfg_d.borrow(),
+                    &frames_d,
+                    &mut cam_pics_d.borrow_mut(),
+                );
             }
             glib::ControlFlow::Continue
         });
