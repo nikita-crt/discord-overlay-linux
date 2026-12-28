@@ -117,26 +117,33 @@
         if (direct && activeCamUsers.some((u) => u.id === direct)) return direct;
 
         let node = video.parentElement;
-        for (let depth = 0; depth < 6 && node; depth++) {
+        for (let depth = 0; depth < 8 && node; depth++) {
+            if (node.querySelectorAll("video").length > 1) break;
+
             const img = node.querySelector('img[src*="/avatars/"]');
             if (img?.src) {
                 const m = img.src.match(/\/avatars\/(\d+)\//);
                 if (m && activeCamUsers.some((u) => u.id === m[1])) return m[1];
             }
 
-            const label = (
-                node.getAttribute("aria-label") ||
-                node.textContent ||
-                ""
-            ).toLowerCase();
+            const label = (node.getAttribute("aria-label") || "").toLowerCase();
             if (label) {
-                for (const u of activeCamUsers) {
+                const matches = activeCamUsers.filter((u) => {
                     const dn = u.display_name.toLowerCase();
                     const un = u.username.toLowerCase();
-                    if ((dn && label.includes(dn)) || (un && label.includes(un))) {
-                        return u.id;
-                    }
-                }
+                    return (dn && label.includes(dn)) || (un && label.includes(un));
+                });
+                if (matches.length === 1) return matches[0].id;
+            }
+
+            const text = (node.textContent || "").trim().toLowerCase();
+            if (text) {
+                const matches = activeCamUsers.filter((u) => {
+                    const dn = u.display_name.toLowerCase();
+                    const un = u.username.toLowerCase();
+                    return (dn && text.includes(dn)) || (un && text.includes(un));
+                });
+                if (matches.length === 1) return matches[0].id;
             }
             node = node.parentElement;
         }

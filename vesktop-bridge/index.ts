@@ -172,24 +172,37 @@ function matchVideoToUserId(video: HTMLVideoElement, activeCamUsers: BridgeUser[
     const direct = video.closest("[data-user-id]")?.getAttribute("data-user-id");
     if (direct && activeCamUsers.some(u => u.id === direct)) return direct;
 
+    // Walk up ONLY while the container owns this single <video> (never climb into the shared grid!)
     let node: HTMLElement | null = video.parentElement;
-    for (let depth = 0; depth < 6 && node; depth++) {
+    for (let depth = 0; depth < 8 && node; depth++) {
+        if (node.querySelectorAll("video").length > 1) break;
+
         const img = node.querySelector('img[src*="/avatars/"]') as HTMLImageElement | null;
         if (img?.src) {
             const m = img.src.match(/\/avatars\/(\d+)\//);
             if (m && activeCamUsers.some(u => u.id === m[1])) return m[1];
         }
 
-        const label = (node.getAttribute("aria-label") || node.textContent || "").toLowerCase();
+        const label = (node.getAttribute("aria-label") || "").toLowerCase();
         if (label) {
-            for (const u of activeCamUsers) {
+            const matches = activeCamUsers.filter(u => {
                 const dn = u.display_name.toLowerCase();
                 const un = u.username.toLowerCase();
-                if ((dn && label.includes(dn)) || (un && label.includes(un))) {
-                    return u.id;
-                }
-            }
+                return (dn && label.includes(dn)) || (un && label.includes(un));
+            });
+            if (matches.length === 1) return matches[0].id;
         }
+
+        const text = (node.textContent || "").trim().toLowerCase();
+        if (text) {
+            const matches = activeCamUsers.filter(u => {
+                const dn = u.display_name.toLowerCase();
+                const un = u.username.toLowerCase();
+                return (dn && text.includes(dn)) || (un && text.includes(un));
+            });
+            if (matches.length === 1) return matches[0].id;
+        }
+
         node = node.parentElement;
     }
 
@@ -264,8 +277,10 @@ function captureAndSendFrames() {
         sendVideoFrame(video, userId);
     }
 
-    // Bulletproof fallback: pair any remaining visible <video> elements with remaining target users
-    const remainingUsers = targetUsers.filter(u => !used.has(u.id));
+    // Bulletproof fallback: pair any remaining visible <video> elements stably by user.id
+    const remainingUsers = targetUsers
+        .filter(u => !used.has(u.id))
+        .sort((a, b) => a.id.localeCompare(b.id));
     for (let i = 0; i < Math.min(unmatchedVideos.length, remainingUsers.length); i++) {
         sendVideoFrame(unmatchedVideos[i], remainingUsers[i].id);
     }
