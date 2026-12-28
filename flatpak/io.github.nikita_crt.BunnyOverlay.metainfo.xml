@@ -26,6 +26,11 @@
   <url type="homepage">https://github.com/nikita-crt/discord-overlay-linux</url>
   <url type="bugtracker">https://github.com/nikita-crt/discord-overlay-linux/issues</url>
   <releases>
+    <release version="0.3.0" date="2026-12-28">
+      <description>
+        <p>Added native color pickers, collapsible advanced section for legacy IPC, autostart toggle, single-instance overlay enforcement, multi-monitor selector, and updated README showcase screenshot.</p>
+      </description>
+    </release>
     <release version="0.2.0" date="2026-12-28">
       <description>
         <p>Added visual 3x3 position grid, live margin sliders, mouse drag-to-move in edit position mode, 1-click Connect to Vesktop button with live status indicator, built-in Start/Stop Overlay controls, and clean offline bridge handling.</p>

@@ -7,9 +7,10 @@ use gtk4::gdk;
 use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
-    Align, Application, ApplicationWindow, Box as GtkBox, Button, CheckButton, CssProvider,
-    DropDown, Entry, GestureDrag, Grid, Label, Orientation as GtkOrientation, Picture, Scale,
-    ScrolledWindow, SpinButton, StringList, ToggleButton,
+    Align, Application, ApplicationWindow, Box as GtkBox, Button, CheckButton, ColorDialog,
+    ColorDialogButton, CssProvider, DropDown, Entry, Expander, GestureDrag, Grid, Label,
+    Orientation as GtkOrientation, Picture, Scale, ScrolledWindow, SpinButton, StringList,
+    ToggleButton,
 };
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use std::cell::RefCell;
@@ -555,6 +556,73 @@ pub fn build_overlay_window(
 
 const VESKTOP_BRIDGE_SNIPPET: &str = include_str!("../vesktop-bridge/console-snippet.js");
 
+fn autostart_desktop_path() -> std::path::PathBuf {
+    dirs::config_dir()
+        .unwrap_or_else(|| std::path::PathBuf::from("."))
+        .join("autostart")
+        .join("io.github.nikita_crt.BunnyOverlay.desktop")
+}
+
+fn is_autostart_enabled() -> bool {
+    autostart_desktop_path().exists()
+}
+
+fn set_autostart_enabled(enabled: bool) -> Result<(), String> {
+    let path = autostart_desktop_path();
+    if !enabled {
+        if path.exists() {
+            std::fs::remove_file(&path).map_err(|e| format!("No se pudo quitar autostart: {e}"))?;
+        }
+        return Ok(());
+    }
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("No se pudo crear autostart dir: {e}"))?;
+    }
+    let exe = std::env::current_exe()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|_| "discord-overlay".to_string());
+    let desktop = format!(
+        "[Desktop Entry]\nType=Application\nName=Bunny Overlay\nComment=Wayland voice and live camera overlay\nExec={exe}\nIcon=io.github.nikita_crt.BunnyOverlay\nTerminal=false\nCategories=Network;Utility;\n"
+    );
+    std::fs::write(&path, desktop).map_err(|e| format!("No se pudo escribir autostart: {e}"))
+}
+
+fn parse_rgba(css: &str, fallback: &str) -> gdk::RGBA {
+    css.parse::<gdk::RGBA>()
+        .or_else(|_| fallback.parse::<gdk::RGBA>())
+        .unwrap_or_else(|_| gdk::RGBA::new(0.23, 0.65, 0.36, 1.0))
+}
+
+fn format_rgba(c: &gdk::RGBA, with_alpha: bool) -> String {
+    let r = (c.red().clamp(0.0, 1.0) * 255.0).round() as u8;
+    let g = (c.green().clamp(0.0, 1.0) * 255.0).round() as u8;
+    let b = (c.blue().clamp(0.0, 1.0) * 255.0).round() as u8;
+    if with_alpha {
+        format!("rgba({r}, {g}, {b}, {:.2})", c.alpha().clamp(0.0, 1.0))
+    } else {
+        format!("#{r:02x}{g:02x}{b:02x}")
+    }
+}
+
+fn make_color_row(initial_css: &str, fallback: &str, with_alpha: bool) -> (GtkBox, Entry, ColorDialogButton) {
+    let row = GtkBox::new(GtkOrientation::Horizontal, 6);
+    let entry = Entry::builder().text(initial_css).build();
+    entry.set_hexpand(true);
+
+    let dialog = ColorDialog::builder().with_alpha(with_alpha).build();
+    let picker = ColorDialogButton::new(Some(dialog));
+    picker.set_rgba(&parse_rgba(initial_css, fallback));
+
+    let entry_c = entry.clone();
+    picker.connect_rgba_notify(move |btn| {
+        entry_c.set_text(&format_rgba(&btn.rgba(), with_alpha));
+    });
+
+    row.append(&entry);
+    row.append(&picker);
+    (row, entry, picker)
+}
+
 fn check_bridge_status(port: u16) -> (bool, &'static str) {
     let url = format!("http://127.0.0.1:{port}/health");
     let agent = ureq::AgentBuilder::new()
@@ -901,41 +969,41 @@ pub fn build_settings_window(app: &Application) {
         let _ = cfg.save();
     });
 
-    let speaking_entry = Entry::builder().text(&initial.speaking_color).build();
-    add_row(10, "Color al hablar", speaking_entry.upcast_ref());
+    let (speaking_row, speaking_entry, speaking_picker) =
+        make_color_row(&initial.speaking_color, "#3ba55d", false);
+    add_row(10, "Color al hablar", speaking_row.upcast_ref());
 
-    let bg_entry = Entry::builder().text(&initial.background_color).build();
-    add_row(11, "Color fondo", bg_entry.upcast_ref());
+    let (bg_row, bg_entry, bg_picker) =
+        make_color_row(&initial.background_color, "rgba(18, 19, 24, 0.72)", true);
+    add_row(11, "Color fondo", bg_row.upcast_ref());
 
-    let text_entry = Entry::builder().text(&initial.text_color).build();
-    add_row(12, "Color texto", text_entry.upcast_ref());
-
-    let client_id_entry = Entry::builder().text(&initial.client_id).build();
-    add_row(13, "Discord Client ID", client_id_entry.upcast_ref());
+    let (text_row, text_entry, text_picker) =
+        make_color_row(&initial.text_color, "#f2f3f5", false);
+    add_row(12, "Color texto", text_row.upcast_ref());
 
     let cam_w_spin = SpinButton::with_range(80.0, 480.0, 8.0);
     cam_w_spin.set_value(initial.camera_width as f64);
-    add_row(14, "Ancho cámara (px)", cam_w_spin.upcast_ref());
+    add_row(13, "Ancho cámara (px)", cam_w_spin.upcast_ref());
 
     let cam_h_spin = SpinButton::with_range(50.0, 320.0, 5.0);
     cam_h_spin.set_value(initial.camera_height as f64);
-    add_row(15, "Alto cámara (px)", cam_h_spin.upcast_ref());
+    add_row(14, "Alto cámara (px)", cam_h_spin.upcast_ref());
 
     let cam_fps_spin = SpinButton::with_range(5.0, 60.0, 1.0);
     cam_fps_spin.set_value(initial.camera_fps as f64);
-    add_row(16, "FPS cámaras (5–60)", cam_fps_spin.upcast_ref());
+    add_row(15, "FPS cámaras (5–60)", cam_fps_spin.upcast_ref());
 
     let cam_cap_w_spin = SpinButton::with_range(160.0, 1280.0, 16.0);
     cam_cap_w_spin.set_value(initial.camera_capture_width as f64);
-    add_row(17, "Resolución captura (ancho)", cam_cap_w_spin.upcast_ref());
+    add_row(16, "Resolución captura (ancho)", cam_cap_w_spin.upcast_ref());
 
     let cam_cap_h_spin = SpinButton::with_range(90.0, 720.0, 9.0);
     cam_cap_h_spin.set_value(initial.camera_capture_height as f64);
-    add_row(18, "Resolución captura (alto)", cam_cap_h_spin.upcast_ref());
+    add_row(17, "Resolución captura (alto)", cam_cap_h_spin.upcast_ref());
 
     let cam_quality_spin = SpinButton::with_range(0.30, 0.95, 0.05);
     cam_quality_spin.set_value(initial.camera_quality);
-    add_row(19, "Calidad JPEG (0.30–0.95)", cam_quality_spin.upcast_ref());
+    add_row(18, "Calidad JPEG (0.30–0.95)", cam_quality_spin.upcast_ref());
 
     let show_names_cb = CheckButton::with_label("Mostrar nombres");
     show_names_cb.set_active(initial.show_names);
@@ -961,9 +1029,37 @@ pub fn build_settings_window(app: &Application) {
     click_through_cb.set_active(initial.click_through);
     container.append(&click_through_cb);
 
+    let autostart_cb = CheckButton::with_label("Iniciar con el sistema (Autostart)");
+    autostart_cb.set_active(is_autostart_enabled());
+    container.append(&autostart_cb);
+
     let status_lbl = Label::new(Some(""));
     status_lbl.set_halign(Align::Start);
     container.append(&status_lbl);
+
+    let status_autostart_c = status_lbl.clone();
+    autostart_cb.connect_toggled(move |cb| match set_autostart_enabled(cb.is_active()) {
+        Ok(()) => {
+            if cb.is_active() {
+                status_autostart_c.set_text("Autostart activado (~/.config/autostart/).");
+            } else {
+                status_autostart_c.set_text("Autostart desactivado.");
+            }
+        }
+        Err(e) => status_autostart_c.set_text(&e),
+    });
+
+    // Legacy Discord IPC options hidden behind an expander so Vesktop users see a clean UI
+    let adv_expander = Expander::new(Some("Avanzado (Discord IPC legado)"));
+    let adv_box = GtkBox::new(GtkOrientation::Vertical, 6);
+    adv_box.set_margin_top(6);
+    let cid_lbl = Label::new(Some("Discord Client ID (solo si usas --ipc):"));
+    cid_lbl.set_halign(Align::Start);
+    let client_id_entry = Entry::builder().text(&initial.client_id).build();
+    adv_box.append(&cid_lbl);
+    adv_box.append(&client_id_entry);
+    adv_expander.set_child(Some(&adv_box));
+    container.append(&adv_expander);
 
     let save_btn = Button::with_label("Guardar y aplicar");
     save_btn.add_css_class("suggested-action");
@@ -979,8 +1075,11 @@ pub fn build_settings_window(app: &Application) {
 
     // Selecting a preset updates the color/radius fields immediately
     let speaking_c = speaking_entry.clone();
+    let speaking_p = speaking_picker.clone();
     let bg_c = bg_entry.clone();
+    let bg_p = bg_picker.clone();
     let text_c = text_entry.clone();
+    let text_p = text_picker.clone();
     let radius_c = radius_spin.clone();
     let opacity_c = opacity_spin.clone();
     theme_dd.connect_selected_notify(move |dd| {
@@ -995,8 +1094,11 @@ pub fn build_settings_window(app: &Application) {
             let mut tmp = OverlayConfig::default();
             tmp.apply_preset(preset);
             speaking_c.set_text(&tmp.speaking_color);
+            speaking_p.set_rgba(&parse_rgba(&tmp.speaking_color, "#3ba55d"));
             bg_c.set_text(&tmp.background_color);
+            bg_p.set_rgba(&parse_rgba(&tmp.background_color, "rgba(18, 19, 24, 0.72)"));
             text_c.set_text(&tmp.text_color);
+            text_p.set_rgba(&parse_rgba(&tmp.text_color, "#f2f3f5"));
             radius_c.set_value(tmp.border_radius as f64);
             opacity_c.set_value(tmp.opacity);
         }
