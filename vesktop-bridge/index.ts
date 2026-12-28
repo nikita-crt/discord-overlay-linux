@@ -197,43 +197,58 @@ function captureAndSendFrames() {
     );
     if (videos.length === 0) return;
 
-    const fw = canvas.width;
-    const fh = canvas.height;
-    const targetRatio = fw / fh;
     const used = new Set<string>();
+    const unmatchedVideos: HTMLVideoElement[] = [];
 
     for (const video of videos) {
         const userId = matchVideoToUserId(video, activeCamUsers);
-        if (!userId || used.has(userId) || sendingFrame.has(userId)) continue;
-        used.add(userId);
-
-        try {
-            const vw = video.videoWidth;
-            const vh = video.videoHeight;
-            const srcRatio = vw / vh;
-            let sx = 0, sy = 0, sw = vw, sh = vh;
-            if (srcRatio > targetRatio) {
-                sw = vh * targetRatio;
-                sx = (vw - sw) / 2;
-            } else {
-                sh = vw / targetRatio;
-                sy = (vh - sh) / 2;
-            }
-            ctx.drawImage(video, sx, sy, sw, sh, 0, 0, fw, fh);
-            const jpegBase64 = canvas.toDataURL("image/jpeg", camCfg.quality);
-
-            sendingFrame.add(userId);
-            fetch(`${baseUrl()}/frame`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ user_id: userId, jpeg_base64: jpegBase64 }),
-                signal: AbortSignal.timeout(1000),
-            })
-                .catch(() => {})
-                .finally(() => sendingFrame.delete(userId));
-        } catch {
-            // ignore tainted or unready video
+        if (!userId || used.has(userId)) {
+            unmatchedVideos.push(video);
+            continue;
         }
+        used.add(userId);
+        sendVideoFrame(video, userId);
+    }
+
+    // Bulletproof fallback: pair any remaining visible <video> elements with remaining camera-on users
+    const remainingUsers = activeCamUsers.filter(u => !used.has(u.id));
+    for (let i = 0; i < Math.min(unmatchedVideos.length, remainingUsers.length); i++) {
+        sendVideoFrame(unmatchedVideos[i], remainingUsers[i].id);
+    }
+}
+
+function sendVideoFrame(video: HTMLVideoElement, userId: string) {
+    if (!canvas || !ctx || sendingFrame.has(userId)) return;
+    const fw = canvas.width;
+    const fh = canvas.height;
+    const targetRatio = fw / fh;
+
+    try {
+        const vw = video.videoWidth;
+        const vh = video.videoHeight;
+        const srcRatio = vw / vh;
+        let sx = 0, sy = 0, sw = vw, sh = vh;
+        if (srcRatio > targetRatio) {
+            sw = vh * targetRatio;
+            sx = (vw - sw) / 2;
+        } else {
+            sh = vw / targetRatio;
+            sy = (vh - sh) / 2;
+        }
+        ctx.drawImage(video, sx, sy, sw, sh, 0, 0, fw, fh);
+        const jpegBase64 = canvas.toDataURL("image/jpeg", camCfg.quality);
+
+        sendingFrame.add(userId);
+        fetch(`${baseUrl()}/frame`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ user_id: userId, jpeg_base64: jpegBase64 }),
+            signal: AbortSignal.timeout(1000),
+        })
+            .catch(() => {})
+            .finally(() => sendingFrame.delete(userId));
+    } catch {
+        // ignore tainted or unready video
     }
 }
 

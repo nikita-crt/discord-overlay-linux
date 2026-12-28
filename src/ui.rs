@@ -551,10 +551,10 @@ pub fn build_overlay_window(
             needs_rebuild = true;
         }
 
-        // Auto-clear stale participants/cameras if Vesktop disconnects (> 6s without heartbeat)
+        // Auto-clear stale participants/cameras if Vesktop disconnects (> 20s without heartbeat)
         if !demo_mode {
             let last = heartbeat_c.load(std::sync::atomic::Ordering::Relaxed);
-            if last > 0 && bridge::now_unix_secs().saturating_sub(last) > 6 {
+            if last > 0 && bridge::now_unix_secs().saturating_sub(last) > 20 {
                 let mut st = state_c.borrow_mut();
                 if !st.participants.is_empty() {
                     st.participants.clear();
