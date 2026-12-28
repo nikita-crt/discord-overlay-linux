@@ -284,11 +284,10 @@ fn handle_client(
                     .collect();
 
                 participants.sort_by(|a, b| {
-                    b.speaking.cmp(&a.speaking).then_with(|| {
-                        a.display_name
-                            .to_lowercase()
-                            .cmp(&b.display_name.to_lowercase())
-                    })
+                    a.display_name
+                        .to_lowercase()
+                        .cmp(&b.display_name.to_lowercase())
+                        .then_with(|| a.id.cmp(&b.id))
                 });
 
                 let _ = tx.send(OverlayState {

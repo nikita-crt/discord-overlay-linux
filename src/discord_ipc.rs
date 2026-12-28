@@ -339,9 +339,10 @@ pub fn spawn_ipc_listener(
                     map: &HashMap<String, VoiceParticipant>| {
             let mut list: Vec<VoiceParticipant> = map.values().cloned().collect();
             list.sort_by(|a, b| {
-                b.speaking
-                    .cmp(&a.speaking)
-                    .then_with(|| a.display_name.to_lowercase().cmp(&b.display_name.to_lowercase()))
+                a.display_name
+                    .to_lowercase()
+                    .cmp(&b.display_name.to_lowercase())
+                    .then_with(|| a.id.cmp(&b.id))
             });
             let _ = tx.send(OverlayState {
                 status: ConnectionStatus::Connected(label.to_string()),
