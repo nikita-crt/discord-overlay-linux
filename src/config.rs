@@ -284,6 +284,7 @@ window.overlay-window {{
 
 .participant.has-camera {{
     padding: 6px;
+    border-radius: {cam_card_radius}px;
 }}
 
 .avatar-fallback {{
@@ -332,6 +333,7 @@ window.overlay-window {{
             avatar = self.avatar_size.max(20),
             avatar_radius = avatar_radius,
             cam_radius = (self.border_radius - 2).clamp(4, 16),
+            cam_card_radius = self.border_radius.clamp(6, 18),
             initials_size = (self.avatar_size / 2 - 4).max(11),
             font = self.font_size.max(9),
             icon_size = (self.font_size - 1).max(10),
