@@ -7,11 +7,14 @@ use std::time::SystemTime;
 #[serde(rename_all = "kebab-case")]
 pub enum AnchorPosition {
     TopLeft,
+    Top,
     TopRight,
-    BottomLeft,
-    BottomRight,
     Left,
+    Center,
     Right,
+    BottomLeft,
+    Bottom,
+    BottomRight,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -65,6 +68,7 @@ pub struct OverlayConfig {
     pub only_show_speaking: bool,
     pub hide_when_empty: bool,
     pub click_through: bool,
+    pub edit_position: bool,
     pub speaking_color: String,
     pub background_color: String,
     pub text_color: String,
@@ -99,6 +103,7 @@ impl Default for OverlayConfig {
             only_show_speaking: false,
             hide_when_empty: true,
             click_through: true,
+            edit_position: false,
             speaking_color: "#3ba55d".to_string(),
             background_color: "rgba(18, 19, 24, 0.72)".to_string(),
             text_color: "#f2f3f5".to_string(),
@@ -216,6 +221,22 @@ window.overlay-window {{
 
 .overlay-root {{
     opacity: {opacity:.2};
+}}
+
+.overlay-root.editing-position {{
+    border: 2px dashed {speaking};
+    border-radius: {radius}px;
+    background-color: rgba(18, 19, 24, 0.45);
+    padding: 8px;
+}}
+
+.position-badge {{
+    background-color: {speaking};
+    color: #0b1015;
+    border-radius: 6px;
+    padding: 2px 8px;
+    font-size: 11px;
+    font-weight: 700;
 }}
 
 .participant {{

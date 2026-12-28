@@ -8,8 +8,8 @@ use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
     Align, Application, ApplicationWindow, Box as GtkBox, Button, CheckButton, CssProvider,
-    DropDown, Entry, Grid, Label, Orientation as GtkOrientation, Picture, ScrolledWindow,
-    SpinButton, StringList,
+    DropDown, Entry, Grid, Label, Orientation as GtkOrientation, Picture, Scale, ScrolledWindow,
+    SpinButton, StringList, ToggleButton,
 };
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use std::cell::RefCell;
@@ -36,10 +36,23 @@ fn apply_layer_anchor(window: &ApplicationWindow, cfg: &OverlayConfig) {
             window.set_margin(Edge::Top, cfg.margin_y);
             window.set_margin(Edge::Left, cfg.margin_x);
         }
+        AnchorPosition::Top => {
+            window.set_anchor(Edge::Top, true);
+            window.set_margin(Edge::Top, cfg.margin_y);
+        }
         AnchorPosition::TopRight => {
             window.set_anchor(Edge::Top, true);
             window.set_anchor(Edge::Right, true);
             window.set_margin(Edge::Top, cfg.margin_y);
+            window.set_margin(Edge::Right, cfg.margin_x);
+        }
+        AnchorPosition::Left => {
+            window.set_anchor(Edge::Left, true);
+            window.set_margin(Edge::Left, cfg.margin_x);
+        }
+        AnchorPosition::Center => {}
+        AnchorPosition::Right => {
+            window.set_anchor(Edge::Right, true);
             window.set_margin(Edge::Right, cfg.margin_x);
         }
         AnchorPosition::BottomLeft => {
@@ -48,18 +61,14 @@ fn apply_layer_anchor(window: &ApplicationWindow, cfg: &OverlayConfig) {
             window.set_margin(Edge::Bottom, cfg.margin_y);
             window.set_margin(Edge::Left, cfg.margin_x);
         }
+        AnchorPosition::Bottom => {
+            window.set_anchor(Edge::Bottom, true);
+            window.set_margin(Edge::Bottom, cfg.margin_y);
+        }
         AnchorPosition::BottomRight => {
             window.set_anchor(Edge::Bottom, true);
             window.set_anchor(Edge::Right, true);
             window.set_margin(Edge::Bottom, cfg.margin_y);
-            window.set_margin(Edge::Right, cfg.margin_x);
-        }
-        AnchorPosition::Left => {
-            window.set_anchor(Edge::Left, true);
-            window.set_margin(Edge::Left, cfg.margin_x);
-        }
-        AnchorPosition::Right => {
-            window.set_anchor(Edge::Right, true);
             window.set_margin(Edge::Right, cfg.margin_x);
         }
     }
@@ -263,6 +272,16 @@ fn render_state(
     container.set_orientation(gtk_orient);
     container.set_spacing(cfg.spacing.max(0));
 
+    if cfg.edit_position {
+        container.add_css_class("editing-position");
+        let badge = Label::new(Some("POSICIÓN"));
+        badge.add_css_class("position-badge");
+        badge.set_halign(Align::Start);
+        container.append(&badge);
+    } else {
+        container.remove_css_class("editing-position");
+    }
+
     let visible: Vec<&VoiceParticipant> = state
         .participants
         .iter()
@@ -270,16 +289,20 @@ fn render_state(
         .collect();
 
     if visible.is_empty() {
-        if cfg.hide_when_empty {
+        if cfg.hide_when_empty && !cfg.edit_position {
             window.set_visible(false);
             return;
         }
         window.set_visible(true);
-        let msg = match &state.status {
-            ConnectionStatus::WaitingForSocket => "Esperando Discord o Vesktop...",
-            ConnectionStatus::Connecting => "Conectando a Discord IPC...",
-            ConnectionStatus::Disconnected(e) => e.as_str(),
-            ConnectionStatus::Connected(_) => "Sin llamada de voz activa",
+        let msg = if cfg.edit_position {
+            "Vista previa de posición"
+        } else {
+            match &state.status {
+                ConnectionStatus::WaitingForSocket => "Esperando Discord o Vesktop...",
+                ConnectionStatus::Connecting => "Conectando a Discord IPC...",
+                ConnectionStatus::Disconnected(e) => e.as_str(),
+                ConnectionStatus::Connected(_) => "Sin llamada de voz activa",
+            }
         };
         let banner = Label::new(Some(msg));
         banner.add_css_class("status-banner");
@@ -341,12 +364,13 @@ pub fn build_overlay_window(
     window.connect_realize({
         let cfg_rc = cfg_rc.clone();
         move |win| {
-            apply_click_through(win, cfg_rc.borrow().click_through);
+            let c = cfg_rc.borrow();
+            apply_click_through(win, c.click_through && !c.edit_position);
         }
     });
 
     window.present();
-    apply_click_through(&window, initial_cfg.click_through);
+    apply_click_through(&window, initial_cfg.click_through && !initial_cfg.edit_position);
 
     // Poll IPC/bridge updates, live camera frames, and hot-reload config.toml / custom.css
     let root_c = root.clone();
@@ -380,7 +404,7 @@ pub fn build_overlay_window(
             let new_cfg = OverlayConfig::load_or_create();
             apply_css(&css_c, &new_cfg);
             apply_layer_anchor(&win_c, &new_cfg);
-            apply_click_through(&win_c, new_cfg.click_through);
+            apply_click_through(&win_c, new_cfg.click_through && !new_cfg.edit_position);
             if let Ok(mut cs) = cam_settings_c.lock() {
                 *cs = CameraSettings::from(&new_cfg);
             }
@@ -451,6 +475,76 @@ pub fn build_settings_window(app: &Application) {
     sub.set_halign(Align::Start);
     container.append(&sub);
 
+    // Visual 3x3 position selector (live updates config.toml)
+    let pos_heading = Label::new(Some("Posición en pantalla (clic para mover al instante)"));
+    pos_heading.add_css_class("heading");
+    pos_heading.set_halign(Align::Start);
+    container.append(&pos_heading);
+
+    let pos_grid = Grid::new();
+    pos_grid.set_row_spacing(6);
+    pos_grid.set_column_spacing(6);
+    pos_grid.set_column_homogeneous(true);
+    container.append(&pos_grid);
+
+    let anchor_state = Rc::new(RefCell::new(initial.anchor.clone()));
+    let anchor_defs: [(i32, i32, &str, AnchorPosition); 9] = [
+        (0, 0, "↖", AnchorPosition::TopLeft),
+        (1, 0, "↑", AnchorPosition::Top),
+        (2, 0, "↗", AnchorPosition::TopRight),
+        (0, 1, "←", AnchorPosition::Left),
+        (1, 1, "•", AnchorPosition::Center),
+        (2, 1, "→", AnchorPosition::Right),
+        (0, 2, "↙", AnchorPosition::BottomLeft),
+        (1, 2, "↓", AnchorPosition::Bottom),
+        (2, 2, "↘", AnchorPosition::BottomRight),
+    ];
+
+    let edit_pos_toggle = ToggleButton::with_label("Vista de posición (mostrar marco)");
+    edit_pos_toggle.set_active(initial.edit_position);
+    container.append(&edit_pos_toggle);
+
+    let margin_x_scale = Scale::with_range(GtkOrientation::Horizontal, 0.0, 400.0, 2.0);
+    margin_x_scale.set_draw_value(true);
+    margin_x_scale.set_value(initial.margin_x as f64);
+
+    let margin_y_scale = Scale::with_range(GtkOrientation::Horizontal, 0.0, 400.0, 2.0);
+    margin_y_scale.set_draw_value(true);
+    margin_y_scale.set_value(initial.margin_y as f64);
+
+    let grid_buttons: Rc<RefCell<Vec<(AnchorPosition, Button)>>> = Rc::new(RefCell::new(Vec::new()));
+    let sync_grid_highlight = {
+        let btns = grid_buttons.clone();
+        move |selected: &AnchorPosition| {
+            for (pos, btn) in btns.borrow().iter() {
+                if pos == selected {
+                    btn.add_css_class("suggested-action");
+                } else {
+                    btn.remove_css_class("suggested-action");
+                }
+            }
+        }
+    };
+
+    for (col, row, symbol, pos) in anchor_defs {
+        let btn = Button::with_label(symbol);
+        if pos == initial.anchor {
+            btn.add_css_class("suggested-action");
+        }
+        let anchor_c = anchor_state.clone();
+        let sync_c = sync_grid_highlight.clone();
+        let pos_c = pos.clone();
+        btn.connect_clicked(move |_| {
+            *anchor_c.borrow_mut() = pos_c.clone();
+            sync_c(&pos_c);
+            let mut cfg = OverlayConfig::load_or_create();
+            cfg.anchor = pos_c.clone();
+            let _ = cfg.save();
+        });
+        pos_grid.attach(&btn, col, row, 1, 1);
+        grid_buttons.borrow_mut().push((pos, btn));
+    }
+
     let grid = Grid::new();
     grid.set_row_spacing(10);
     grid.set_column_spacing(12);
@@ -476,26 +570,6 @@ pub fn build_settings_window(app: &Application) {
     });
     add_row(0, "Tema", theme_dd.upcast_ref());
 
-    // Anchor
-    let anchors = StringList::new(&[
-        "top-left",
-        "top-right",
-        "bottom-left",
-        "bottom-right",
-        "left",
-        "right",
-    ]);
-    let anchor_dd = DropDown::new(Some(anchors), None::<gtk4::Expression>);
-    anchor_dd.set_selected(match initial.anchor {
-        AnchorPosition::TopLeft => 0,
-        AnchorPosition::TopRight => 1,
-        AnchorPosition::BottomLeft => 2,
-        AnchorPosition::BottomRight => 3,
-        AnchorPosition::Left => 4,
-        AnchorPosition::Right => 5,
-    });
-    add_row(1, "Posición", anchor_dd.upcast_ref());
-
     // Orientation
     let orients = StringList::new(&["vertical", "horizontal"]);
     let orient_dd = DropDown::new(Some(orients), None::<gtk4::Expression>);
@@ -503,35 +577,46 @@ pub fn build_settings_window(app: &Application) {
         Orientation::Vertical => 0,
         Orientation::Horizontal => 1,
     });
-    add_row(2, "Orientación", orient_dd.upcast_ref());
+    add_row(1, "Orientación", orient_dd.upcast_ref());
 
     let avatar_spin = SpinButton::with_range(20.0, 96.0, 2.0);
     avatar_spin.set_value(initial.avatar_size as f64);
-    add_row(3, "Tamaño avatar (px)", avatar_spin.upcast_ref());
+    add_row(2, "Tamaño avatar (px)", avatar_spin.upcast_ref());
 
     let font_spin = SpinButton::with_range(9.0, 28.0, 1.0);
     font_spin.set_value(initial.font_size as f64);
-    add_row(4, "Tamaño texto (px)", font_spin.upcast_ref());
+    add_row(3, "Tamaño texto (px)", font_spin.upcast_ref());
 
     let spacing_spin = SpinButton::with_range(0.0, 32.0, 1.0);
     spacing_spin.set_value(initial.spacing as f64);
-    add_row(5, "Espaciado (px)", spacing_spin.upcast_ref());
+    add_row(4, "Espaciado (px)", spacing_spin.upcast_ref());
 
     let radius_spin = SpinButton::with_range(0.0, 999.0, 1.0);
     radius_spin.set_value(initial.border_radius as f64);
-    add_row(6, "Borde redondeado", radius_spin.upcast_ref());
+    add_row(5, "Borde redondeado", radius_spin.upcast_ref());
 
     let opacity_spin = SpinButton::with_range(0.1, 1.0, 0.02);
     opacity_spin.set_value(initial.opacity);
-    add_row(7, "Opacidad", opacity_spin.upcast_ref());
+    add_row(6, "Opacidad", opacity_spin.upcast_ref());
 
-    let margin_x_spin = SpinButton::with_range(0.0, 200.0, 2.0);
-    margin_x_spin.set_value(initial.margin_x as f64);
-    add_row(8, "Margen X (px)", margin_x_spin.upcast_ref());
+    add_row(7, "Margen X (px)", margin_x_scale.upcast_ref());
+    add_row(8, "Margen Y (px)", margin_y_scale.upcast_ref());
 
-    let margin_y_spin = SpinButton::with_range(0.0, 200.0, 2.0);
-    margin_y_spin.set_value(initial.margin_y as f64);
-    add_row(9, "Margen Y (px)", margin_y_spin.upcast_ref());
+    margin_x_scale.connect_value_changed(|s| {
+        let mut cfg = OverlayConfig::load_or_create();
+        cfg.margin_x = s.value() as i32;
+        let _ = cfg.save();
+    });
+    margin_y_scale.connect_value_changed(|s| {
+        let mut cfg = OverlayConfig::load_or_create();
+        cfg.margin_y = s.value() as i32;
+        let _ = cfg.save();
+    });
+    edit_pos_toggle.connect_toggled(|tb| {
+        let mut cfg = OverlayConfig::load_or_create();
+        cfg.edit_position = tb.is_active();
+        let _ = cfg.save();
+    });
 
     let speaking_entry = Entry::builder().text(&initial.speaking_color).build();
     add_row(10, "Color al hablar", speaking_entry.upcast_ref());
@@ -634,6 +719,8 @@ pub fn build_settings_window(app: &Application) {
         }
     });
 
+    let anchor_save = anchor_state.clone();
+    let edit_pos_save = edit_pos_toggle.clone();
     save_btn.connect_clicked(move |_| {
         let mut cfg = OverlayConfig::default();
         cfg.theme = match theme_dd.selected() {
@@ -643,14 +730,7 @@ pub fn build_settings_window(app: &Application) {
             3 => ThemePreset::Catppuccin,
             _ => ThemePreset::Custom,
         };
-        cfg.anchor = match anchor_dd.selected() {
-            0 => AnchorPosition::TopLeft,
-            1 => AnchorPosition::TopRight,
-            2 => AnchorPosition::BottomLeft,
-            3 => AnchorPosition::BottomRight,
-            4 => AnchorPosition::Left,
-            _ => AnchorPosition::Right,
-        };
+        cfg.anchor = anchor_save.borrow().clone();
         cfg.orientation = match orient_dd.selected() {
             0 => Orientation::Vertical,
             _ => Orientation::Horizontal,
@@ -660,8 +740,9 @@ pub fn build_settings_window(app: &Application) {
         cfg.spacing = spacing_spin.value() as i32;
         cfg.border_radius = radius_spin.value() as i32;
         cfg.opacity = opacity_spin.value();
-        cfg.margin_x = margin_x_spin.value() as i32;
-        cfg.margin_y = margin_y_spin.value() as i32;
+        cfg.margin_x = margin_x_scale.value() as i32;
+        cfg.margin_y = margin_y_scale.value() as i32;
+        cfg.edit_position = edit_pos_save.is_active();
         cfg.speaking_color = speaking_entry.text().to_string();
         cfg.background_color = bg_entry.text().to_string();
         cfg.text_color = text_entry.text().to_string();
