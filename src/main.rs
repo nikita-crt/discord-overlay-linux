@@ -3,6 +3,7 @@ mod bridge;
 mod config;
 mod discord_ipc;
 mod ui;
+mod updater;
 
 use config::OverlayConfig;
 use discord_ipc::{ConnectionStatus, OverlayState};

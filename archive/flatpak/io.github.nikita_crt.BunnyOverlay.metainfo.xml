@@ -26,6 +26,11 @@
   <url type="homepage">https://github.com/nikita-crt/discord-overlay-linux</url>
   <url type="bugtracker">https://github.com/nikita-crt/discord-overlay-linux/issues</url>
   <releases>
+    <release version="0.3.3" date="2026-12-28">
+      <description>
+        <p>Added built-in self-updater button for the AppImage: checks GitHub Releases, downloads atomically, replaces itself, and restarts with one click.</p>
+      </description>
+    </release>
     <release version="0.3.2" date="2026-12-28">
       <description>
         <p>Zero-terminal default launch: opening Bunny Overlay (including the AppImage from an app launcher) now immediately opens the control panel and auto-starts the overlay in the background. Added explicit --overlay flag and AppImage-safe autostart handling.</p>

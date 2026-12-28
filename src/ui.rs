@@ -2,6 +2,7 @@ use crate::avatars;
 use crate::bridge::{self, CameraSettings, CameraSettingsStore, FrameStore, HeartbeatStore};
 use crate::config::{AnchorPosition, Orientation, OverlayConfig, ThemePreset};
 use crate::discord_ipc::{ConnectionStatus, OverlayState, VoiceParticipant};
+use crate::updater::{self, UpdateInfo};
 use gtk4::cairo::Region;
 use gtk4::gdk;
 use gtk4::glib;
@@ -811,6 +812,145 @@ pub fn build_settings_window(app: &Application, auto_start_overlay: bool) {
     steps_lbl.set_wrap(true);
     steps_lbl.set_halign(Align::Start);
     connect_box.append(&steps_lbl);
+
+    // Self-updater row (works directly on AppImage)
+    let update_row = GtkBox::new(GtkOrientation::Horizontal, 8);
+    update_row.set_margin_top(4);
+    let update_btn = Button::with_label(&format!(
+        "Buscar actualizaciones (v{})",
+        updater::current_version()
+    ));
+    update_btn.set_hexpand(true);
+    update_row.append(&update_btn);
+    connect_box.append(&update_row);
+
+    let update_lbl = Label::new(Some(""));
+    update_lbl.set_wrap(true);
+    update_lbl.set_halign(Align::Start);
+    connect_box.append(&update_lbl);
+
+    enum UpdateEvent {
+        Checked(Result<Option<UpdateInfo>, String>),
+        Installed(Result<String, String>),
+    }
+    let (upd_tx, upd_rx) = std::sync::mpsc::channel::<UpdateEvent>();
+    let pending_update: Rc<RefCell<Option<UpdateInfo>>> = Rc::new(RefCell::new(None));
+    let ready_to_restart = Rc::new(RefCell::new(false));
+
+    {
+        let tx_c = upd_tx.clone();
+        let pending_c = pending_update.clone();
+        let restart_c = ready_to_restart.clone();
+        let btn_c = update_btn.clone();
+        let lbl_c = update_lbl.clone();
+        let app_c = app.clone();
+
+        update_btn.connect_clicked(move |_| {
+            if *restart_c.borrow() {
+                if let Some(appimage) = updater::current_appimage_path() {
+                    let _ = std::process::Command::new("pkill")
+                        .args(["-f", "--overlay"])
+                        .status();
+                    let _ = std::process::Command::new(appimage).spawn();
+                    app_c.quit();
+                }
+                return;
+            }
+
+            if let Some(info) = pending_c.borrow().clone() {
+                if let Some(url) = info.appimage_url.clone() {
+                    if updater::current_appimage_path().is_some() {
+                        btn_c.set_sensitive(false);
+                        btn_c.set_label("Descargando...");
+                        lbl_c.set_text(&format!("Descargando {}...", info.tag));
+                        let tx = tx_c.clone();
+                        let tag = info.tag.clone();
+                        thread::spawn(move || {
+                            let res = updater::download_and_replace_appimage(&url)
+                                .map(|_| tag);
+                            let _ = tx.send(UpdateEvent::Installed(res));
+                        });
+                        return;
+                    }
+                }
+                lbl_c.set_text(&format!(
+                    "Actualización {} disponible en: {}",
+                    info.tag, info.html_url
+                ));
+                return;
+            }
+
+            btn_c.set_sensitive(false);
+            btn_c.set_label("Buscando...");
+            lbl_c.set_text("");
+            let tx = tx_c.clone();
+            thread::spawn(move || {
+                let _ = tx.send(UpdateEvent::Checked(updater::check_latest_update()));
+            });
+        });
+    }
+
+    {
+        let btn_c = update_btn.clone();
+        let lbl_c = update_lbl.clone();
+        let pending_c = pending_update.clone();
+        let restart_c = ready_to_restart.clone();
+        glib::timeout_add_local(Duration::from_millis(200), move || {
+            while let Ok(ev) = upd_rx.try_recv() {
+                match ev {
+                    UpdateEvent::Checked(Ok(Some(info))) => {
+                        let can_auto = info.appimage_url.is_some()
+                            && updater::current_appimage_path().is_some();
+                        if can_auto {
+                            btn_c.set_label(&format!("Actualizar ahora a {}", info.tag));
+                            btn_c.add_css_class("suggested-action");
+                            lbl_c.set_text(&format!(
+                                "Nueva versión {} lista para instalar.",
+                                info.tag
+                            ));
+                        } else {
+                            btn_c.set_label(&format!("Ver {} en GitHub", info.tag));
+                            lbl_c.set_text(&format!(
+                                "Nueva versión disponible: {}",
+                                info.html_url
+                            ));
+                        }
+                        *pending_c.borrow_mut() = Some(info);
+                        btn_c.set_sensitive(true);
+                    }
+                    UpdateEvent::Checked(Ok(None)) => {
+                        btn_c.set_label(&format!(
+                            "Buscar actualizaciones (v{})",
+                            updater::current_version()
+                        ));
+                        lbl_c.set_text("Ya tienes la última versión.");
+                        btn_c.set_sensitive(true);
+                    }
+                    UpdateEvent::Checked(Err(e)) => {
+                        btn_c.set_label(&format!(
+                            "Buscar actualizaciones (v{})",
+                            updater::current_version()
+                        ));
+                        lbl_c.set_text(&e);
+                        btn_c.set_sensitive(true);
+                    }
+                    UpdateEvent::Installed(Ok(tag)) => {
+                        *restart_c.borrow_mut() = true;
+                        btn_c.set_label("Reiniciar para aplicar");
+                        btn_c.add_css_class("suggested-action");
+                        btn_c.set_sensitive(true);
+                        lbl_c.set_text(&format!("¡Actualizado a {tag}! Pulsa reiniciar."));
+                    }
+                    UpdateEvent::Installed(Err(e)) => {
+                        btn_c.set_label("Reintentar actualización");
+                        btn_c.set_sensitive(true);
+                        lbl_c.set_text(&e);
+                    }
+                }
+            }
+            glib::ControlFlow::Continue
+        });
+    }
 
     let child_proc: Rc<RefCell<Option<std::process::Child>>> = Rc::new(RefCell::new(None));
     let overlay_running = Rc::new(RefCell::new(false));
