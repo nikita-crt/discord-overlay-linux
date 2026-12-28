@@ -27,6 +27,7 @@
     let lastParticipants = [];
     let sendingFrame = new Set();
     let frameTimer = null;
+    let overlayOnline = false;
 
     const canvas = document.createElement("canvas");
     canvas.width = camCfg.capture_width;
@@ -45,7 +46,12 @@
     async function syncConfig() {
         try {
             const resp = await fetch(CONFIG_URL);
-            if (!resp.ok) return;
+            if (!resp.ok) {
+                overlayOnline = false;
+                return;
+            }
+            const wasOffline = !overlayOnline;
+            overlayOnline = true;
             const next = await resp.json();
             const fpsChanged = next.fps && next.fps !== camCfg.fps;
             const sizeChanged =
@@ -60,8 +66,11 @@
             if (fpsChanged) {
                 restartFrameTimer();
             }
+            if (wasOffline) {
+                sendState(true);
+            }
         } catch {
-            // Overlay no disponible todavía
+            overlayOnline = false;
         }
     }
 
@@ -91,6 +100,7 @@
     }
 
     function sendState(force = false) {
+        if (!overlayOnline) return;
         const json = JSON.stringify(buildPayload());
         if (!force && json === lastPayload) return;
         lastPayload = json;
@@ -135,7 +145,7 @@
     }
 
     function captureAndSendFrames() {
-        if (!camCfg.show_cameras) return;
+        if (!overlayOnline || !camCfg.show_cameras) return;
         const activeCamUsers = lastParticipants.filter((p) => p.camera_on);
         if (activeCamUsers.length === 0) return;
 

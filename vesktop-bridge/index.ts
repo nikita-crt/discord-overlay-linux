@@ -48,6 +48,7 @@ let frameTimer: number | null = null;
 let configTimer: number | null = null;
 let lastPayload = "";
 let lastParticipants: BridgeUser[] = [];
+let overlayOnline = false;
 let canvas: HTMLCanvasElement | null = null;
 let ctx: CanvasRenderingContext2D | null = null;
 
@@ -72,7 +73,12 @@ function restartFrameTimer() {
 async function syncConfig() {
     try {
         const resp = await fetch(CONFIG_URL);
-        if (!resp.ok) return;
+        if (!resp.ok) {
+            overlayOnline = false;
+            return;
+        }
+        const wasOffline = !overlayOnline;
+        overlayOnline = true;
         const next: Partial<CameraConfig> = await resp.json();
         const fpsChanged = next.fps && next.fps !== camCfg.fps;
         const sizeChanged =
@@ -87,8 +93,11 @@ async function syncConfig() {
         if (fpsChanged) {
             restartFrameTimer();
         }
+        if (wasOffline) {
+            sendState(true);
+        }
     } catch {
-        // overlay offline
+        overlayOnline = false;
     }
 }
 
@@ -124,6 +133,7 @@ function buildPayload() {
 }
 
 function sendState(force = false) {
+    if (!overlayOnline) return;
     const json = JSON.stringify(buildPayload());
     if (!force && json === lastPayload) return;
     lastPayload = json;
@@ -165,7 +175,7 @@ function matchVideoToUserId(video: HTMLVideoElement, activeCamUsers: BridgeUser[
 }
 
 function captureAndSendFrames() {
-    if (!camCfg.show_cameras) return;
+    if (!overlayOnline || !camCfg.show_cameras) return;
     const activeCamUsers = lastParticipants.filter(p => p.camera_on);
     if (activeCamUsers.length === 0) return;
 

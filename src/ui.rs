@@ -505,7 +505,7 @@ pub fn build_overlay_window(
 
 const VESKTOP_BRIDGE_SNIPPET: &str = include_str!("../vesktop-bridge/console-snippet.js");
 
-fn check_bridge_status(port: u16) -> &'static str {
+fn check_bridge_status(port: u16) -> (bool, &'static str) {
     let url = format!("http://127.0.0.1:{port}/health");
     let agent = ureq::AgentBuilder::new()
         .timeout(Duration::from_millis(350))
@@ -518,15 +518,15 @@ fn check_bridge_status(port: u16) -> &'static str {
                     .and_then(|v| v.as_bool())
                     .unwrap_or(false)
                 {
-                    "🟢 Vesktop conectado en vivo"
+                    (true, "🟢 Vesktop conectado en vivo")
                 } else {
-                    "🟡 Overlay activo — esperando Vesktop"
+                    (true, "🟡 Overlay activo — esperando Vesktop")
                 }
             } else {
-                "🟡 Overlay activo — esperando Vesktop"
+                (true, "🟡 Overlay activo — esperando Vesktop")
             }
         }
-        Err(_) => "⚪ Overlay no iniciado (abre Bunny Overlay primero)",
+        Err(_) => (false, "⚪ Overlay no iniciado"),
     }
 }
 
@@ -572,9 +572,17 @@ pub fn build_settings_window(app: &Application) {
     live_status_lbl.set_halign(Align::Start);
     connect_box.append(&live_status_lbl);
 
-    let connect_btn = Button::with_label("Conectar con Vesktop (copiar bridge)");
+    let action_row = GtkBox::new(GtkOrientation::Horizontal, 8);
+    connect_box.append(&action_row);
+
+    let toggle_overlay_btn = Button::with_label("Iniciar Overlay");
+    toggle_overlay_btn.set_hexpand(true);
+    action_row.append(&toggle_overlay_btn);
+
+    let connect_btn = Button::with_label("Conectar con Vesktop");
     connect_btn.add_css_class("suggested-action");
-    connect_box.append(&connect_btn);
+    connect_btn.set_hexpand(true);
+    action_row.append(&connect_btn);
 
     let steps_lbl = Label::new(Some(
         "1. Abre Vesktop y presiona Ctrl+Shift+I\n2. Ve a la pestaña Console\n3. Pega con Ctrl+V y presiona Enter",
@@ -583,20 +591,60 @@ pub fn build_settings_window(app: &Application) {
     steps_lbl.set_halign(Align::Start);
     connect_box.append(&steps_lbl);
 
+    let child_proc: Rc<RefCell<Option<std::process::Child>>> = Rc::new(RefCell::new(None));
+    let overlay_running = Rc::new(RefCell::new(false));
+
+    {
+        let child_c = child_proc.clone();
+        let running_c = overlay_running.clone();
+        let btn_c = toggle_overlay_btn.clone();
+        let status_c = live_status_lbl.clone();
+        toggle_overlay_btn.connect_clicked(move |_| {
+            let is_running = *running_c.borrow();
+            if is_running {
+                if let Some(mut child) = child_c.borrow_mut().take() {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                } else {
+                    let _ = std::process::Command::new("pkill")
+                        .args(["-f", "discord-overlay-linux$"])
+                        .status();
+                }
+                *running_c.borrow_mut() = false;
+                btn_c.set_label("Iniciar Overlay");
+                btn_c.remove_css_class("destructive-action");
+                status_c.set_text("⚪ Overlay detenido");
+            } else if let Ok(exe) = std::env::current_exe() {
+                match std::process::Command::new(exe).spawn() {
+                    Ok(child) => {
+                        *child_c.borrow_mut() = Some(child);
+                        *running_c.borrow_mut() = true;
+                        btn_c.set_label("Detener Overlay");
+                        btn_c.add_css_class("destructive-action");
+                        status_c.set_text("🟡 Iniciando overlay...");
+                    }
+                    Err(e) => {
+                        status_c.set_text(&format!("Error al iniciar overlay: {e}"));
+                    }
+                }
+            }
+        });
+    }
+
     let connect_btn_c = connect_btn.clone();
     connect_btn.connect_clicked(move |_| {
         if let Some(display) = gdk::Display::default() {
             display.clipboard().set_text(VESKTOP_BRIDGE_SNIPPET);
-            connect_btn_c.set_label("¡Copiado! Pégalo en Vesktop (Console)");
+            connect_btn_c.set_label("¡Copiado!");
             let btn_reset = connect_btn_c.clone();
             glib::timeout_add_local_once(Duration::from_secs(3), move || {
-                btn_reset.set_label("Conectar con Vesktop (copiar bridge)");
+                btn_reset.set_label("Conectar con Vesktop");
             });
         }
     });
 
     // Poll /health in a background thread so the UI never blocks
-    let (status_tx, status_rx) = std::sync::mpsc::channel::<&'static str>();
+    let (status_tx, status_rx) = std::sync::mpsc::channel::<(bool, &'static str)>();
     let bridge_port = initial.bridge_port;
     let poll_status = move || {
         let tx = status_tx.clone();
@@ -611,9 +659,19 @@ pub fn build_settings_window(app: &Application) {
     });
 
     let live_status_c = live_status_lbl.clone();
+    let toggle_btn_c = toggle_overlay_btn.clone();
+    let running_poll_c = overlay_running.clone();
     glib::timeout_add_local(Duration::from_millis(250), move || {
-        while let Ok(text) = status_rx.try_recv() {
+        while let Ok((is_online, text)) = status_rx.try_recv() {
             live_status_c.set_text(text);
+            *running_poll_c.borrow_mut() = is_online;
+            if is_online {
+                toggle_btn_c.set_label("Detener Overlay");
+                toggle_btn_c.add_css_class("destructive-action");
+            } else {
+                toggle_btn_c.set_label("Iniciar Overlay");
+                toggle_btn_c.remove_css_class("destructive-action");
+            }
         }
         glib::ControlFlow::Continue
     });
