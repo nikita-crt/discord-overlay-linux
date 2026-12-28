@@ -11,17 +11,17 @@ use gtk4::prelude::*;
 use gtk4::Application;
 use std::sync::mpsc;
 
-const APP_ID: &str = "dev.arce.DiscordOverlayLinux";
+const APP_ID: &str = "io.github.nikita_crt.BunnyOverlay";
 
 fn print_help() {
     println!(
-        "discord-overlay-linux — Overlay de voz Wayland para Discord y Vesktop
+        "Bunny Overlay — Overlay de voz y cámaras en Wayland para Vesktop/Discord
 
 Uso:
-  discord-overlay-linux              Inicia el overlay (bridge Vesktop/Vencord en 127.0.0.1:17420)
+  discord-overlay-linux              Inicia el overlay (bridge local en 127.0.0.1:17420)
   discord-overlay-linux --ipc        Usa Discord RPC/IPC con OAuth2 en vez del bridge
-  discord-overlay-linux --demo       Modo demostración (usuarios ficticios para probar estilos)
-  discord-overlay-linux --settings   Abre la ventana de personalización visual
+  discord-overlay-linux --demo       Modo demo (usuarios ficticios para probar estilos)
+  discord-overlay-linux --settings   Abre el panel de personalización visual
   discord-overlay-linux --print-config Muestra la ruta y el config.toml actual
   discord-overlay-linux --help       Muestra esta ayuda
 "
@@ -50,7 +50,7 @@ fn main() {
     }
 
     let app_id = if settings_mode {
-        "dev.arce.DiscordOverlayLinux.Settings"
+        "io.github.nikita_crt.BunnyOverlay.Settings"
     } else {
         APP_ID
     };

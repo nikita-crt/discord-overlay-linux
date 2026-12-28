@@ -1,4 +1,4 @@
-app-id: dev.arce.DiscordOverlayLinux
+app-id: io.github.nikita_crt.BunnyOverlay
 runtime: org.gnome.Platform
 runtime-version: '48'
 sdk: org.gnome.Sdk
@@ -19,7 +19,7 @@ finish-args:
 build-options:
   append-path: /usr/lib/sdk/rust-stable/bin
   env:
-    CARGO_HOME: /run/build/discord-overlay-linux/cargo
+    CARGO_HOME: /run/build/bunny-overlay/cargo
   build-args:
     - --share=network
 
@@ -37,17 +37,17 @@ modules:
         url: https://github.com/wmww/gtk4-layer-shell/archive/refs/tags/v1.3.0.tar.gz
         sha256: SKIP
 
-  - name: discord-overlay-linux
+  - name: bunny-overlay
     buildsystem: simple
     build-commands:
       - cargo build --release
       - install -Dm755 target/release/discord-overlay-linux /app/bin/discord-overlay-linux
-      - install -Dm644 flatpak/dev.arce.DiscordOverlayLinux.desktop /app/share/applications/dev.arce.DiscordOverlayLinux.desktop
-      - install -Dm644 flatpak/dev.arce.DiscordOverlayLinux-settings.desktop /app/share/applications/dev.arce.DiscordOverlayLinux-settings.desktop
-      - install -Dm644 flatpak/dev.arce.DiscordOverlayLinux.metainfo.xml /app/share/metainfo/dev.arce.DiscordOverlayLinux.metainfo.xml
-      - install -Dm644 flatpak/dev.arce.DiscordOverlayLinux.svg /app/share/icons/hicolor/scalable/apps/dev.arce.DiscordOverlayLinux.svg
-      - install -Dm644 vesktop-bridge/console-snippet.js /app/share/discord-overlay-linux/console-snippet.js
-      - install -Dm644 vesktop-bridge/index.ts /app/share/discord-overlay-linux/vencord-plugin/index.ts
+      - install -Dm644 flatpak/io.github.nikita_crt.BunnyOverlay.desktop /app/share/applications/io.github.nikita_crt.BunnyOverlay.desktop
+      - install -Dm644 flatpak/io.github.nikita_crt.BunnyOverlay-settings.desktop /app/share/applications/io.github.nikita_crt.BunnyOverlay-settings.desktop
+      - install -Dm644 flatpak/io.github.nikita_crt.BunnyOverlay.metainfo.xml /app/share/metainfo/io.github.nikita_crt.BunnyOverlay.metainfo.xml
+      - install -Dm644 flatpak/io.github.nikita_crt.BunnyOverlay.svg /app/share/icons/hicolor/scalable/apps/io.github.nikita_crt.BunnyOverlay.svg
+      - install -Dm644 vesktop-bridge/console-snippet.js /app/share/bunny-overlay/console-snippet.js
+      - install -Dm644 vesktop-bridge/index.ts /app/share/bunny-overlay/vencord-plugin/index.ts
     sources:
       - type: dir
         path: ..

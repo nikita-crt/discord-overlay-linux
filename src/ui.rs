@@ -304,7 +304,7 @@ pub fn build_overlay_window(
 ) {
     let window = ApplicationWindow::builder()
         .application(app)
-        .title("Discord Overlay Linux")
+        .title("Bunny Overlay")
         .decorated(false)
         .resizable(false)
         .build();
@@ -425,7 +425,7 @@ pub fn build_settings_window(app: &Application) {
 
     let window = ApplicationWindow::builder()
         .application(app)
-        .title("Personalizar Discord Overlay Linux")
+        .title("Bunny Overlay — Personalizar")
         .default_width(440)
         .default_height(620)
         .build();

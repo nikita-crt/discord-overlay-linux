@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Bunny Overlay
+Comment=Wayland voice and live camera overlay for Vesktop and Discord
+Exec=discord-overlay-linux
+Icon=io.github.nikita_crt.BunnyOverlay
+Terminal=false
+Categories=Network;Utility;
+StartupNotify=false

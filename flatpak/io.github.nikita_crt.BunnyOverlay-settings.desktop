@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Bunny Overlay Settings
+Comment=Customize themes, position, camera FPS, and resolution
+Exec=discord-overlay-linux --settings
+Icon=io.github.nikita_crt.BunnyOverlay
+Terminal=false
+Categories=Settings;Utility;

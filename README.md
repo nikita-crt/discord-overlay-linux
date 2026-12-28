@@ -1,4 +1,4 @@
-# discord-overlay-linux
+# Bunny Overlay (`discord-overlay-linux`)
 
 Lightweight **Wayland** voice and live camera overlay for **Vesktop** and **Discord**, written in **Rust + GTK4 + `gtk4-layer-shell`**.
 
@@ -58,14 +58,14 @@ sudo pacman -S flatpak-builder
 flatpak install flathub org.gnome.Platform//48 org.gnome.Sdk//48 org.freedesktop.Sdk.Extension.rust-stable//24.08
 
 # Build & install locally
-flatpak-builder --user --install --force-clean build-dir flatpak/dev.arce.DiscordOverlayLinux.yml
+flatpak-builder --user --install --force-clean build-dir flatpak/io.github.nikita_crt.BunnyOverlay.yml
 
 # Run
-flatpak run dev.arce.DiscordOverlayLinux
-flatpak run dev.arce.DiscordOverlayLinux --settings
+flatpak run io.github.nikita_crt.BunnyOverlay
+flatpak run io.github.nikita_crt.BunnyOverlay --settings
 ```
 
-> **Note:** For strict offline Flathub submissions, replace `sha256: SKIP` in `flatpak/dev.arce.DiscordOverlayLinux.yml` with the real SHA-256 of `gtk4-layer-shell v1.3.0`, and generate `cargo-sources.json` using `flatpak-cargo-generator`.
+> **Note:** For strict offline Flathub submissions, replace `sha256: SKIP` in `flatpak/io.github.nikita_crt.BunnyOverlay.yml` with the real SHA-256 of `gtk4-layer-shell v1.3.0`, add `<screenshots>` to the metainfo, and generate `cargo-sources.json` using `flatpak-cargo-generator`.
 
 ## Customization
 - Config file: `~/.config/discord-overlay-linux/config.toml`
