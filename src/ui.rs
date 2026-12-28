@@ -235,22 +235,30 @@ fn build_participant_widget(
     card.set_halign(Align::Start);
     card.set_valign(Align::Center);
 
+    let sz = cfg.avatar_size.clamp(18, 64);
     let avatar_frame = GtkBox::new(GtkOrientation::Vertical, 0);
     avatar_frame.add_css_class("avatar-frame");
     avatar_frame.set_halign(Align::Center);
     avatar_frame.set_valign(Align::Center);
-    avatar_frame.set_size_request(cfg.avatar_size, cfg.avatar_size);
+    avatar_frame.set_hexpand(false);
+    avatar_frame.set_vexpand(false);
+    avatar_frame.set_size_request(sz, sz);
     avatar_frame.set_overflow(gtk4::Overflow::Hidden);
 
     let mut avatar_loaded = false;
     if let Some(ref hash) = p.avatar_hash {
         let local_path = avatars::cached_avatar_path(&p.id, hash);
         if local_path.exists() {
-            let pic = Picture::for_filename(&local_path);
-            pic.set_size_request(cfg.avatar_size, cfg.avatar_size);
-            pic.set_can_shrink(true);
-            avatar_frame.append(&pic);
-            avatar_loaded = true;
+            if let Ok(pixbuf) = gtk4::gdk_pixbuf::Pixbuf::from_file_at_scale(&local_path, sz, sz, false) {
+                let texture = gdk::Texture::for_pixbuf(&pixbuf);
+                let img = gtk4::Image::from_paintable(Some(&texture));
+                img.set_pixel_size(sz);
+                img.set_size_request(sz, sz);
+                img.set_halign(Align::Center);
+                img.set_valign(Align::Center);
+                avatar_frame.append(&img);
+                avatar_loaded = true;
+            }
         } else {
             let uid = p.id.clone();
             let h = hash.clone();

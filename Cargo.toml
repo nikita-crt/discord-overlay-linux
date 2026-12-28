@@ -1,6 +1,6 @@
 [package]
 name = "discord-overlay-linux"
-version = "0.3.4"
+version = "0.3.5"
 edition = "2021"
 description = "Lightweight Wayland voice overlay for Discord and Vesktop (with live visual customization)"
 
