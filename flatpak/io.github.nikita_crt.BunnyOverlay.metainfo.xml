@@ -17,6 +17,12 @@
     </p>
   </description>
   <launchable type="desktop-id">io.github.nikita_crt.BunnyOverlay.desktop</launchable>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Bunny Overlay displaying a live webcam tile over a Wayland desktop</caption>
+      <image>https://raw.githubusercontent.com/nikita-crt/discord-overlay-linux/main/docs/screenshot.png</image>
+    </screenshot>
+  </screenshots>
   <url type="homepage">https://github.com/nikita-crt/discord-overlay-linux</url>
   <url type="bugtracker">https://github.com/nikita-crt/discord-overlay-linux/issues</url>
   <releases>

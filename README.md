@@ -1,5 +1,7 @@
 # Bunny Overlay (`discord-overlay-linux`)
 
+![Bunny Overlay running on Wayland (niri) with live camera](docs/screenshot.png)
+
 Lightweight **Wayland** voice and live camera overlay for **Vesktop** and **Discord**, written in **Rust + GTK4 + `gtk4-layer-shell`**.
 
 Built for compositors supporting `wlr-layer-shell` (`niri`, Sway, Hyprland, KDE Wayland) with true **click-through** support and live **hot-reload theming**.
