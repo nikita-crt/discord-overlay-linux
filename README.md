@@ -2,7 +2,9 @@
 
 ![Bunny Overlay running on Wayland (niri) with live camera](docs/screenshot.png)
 
-Lightweight **Wayland** voice and live camera overlay for **Vesktop** and **Discord**, written in **Rust + GTK4 + `gtk4-layer-shell`**.
+Lightweight **Wayland** voice and live camera overlay for **Vesktop / Vencord** (with experimental voice-only `--ipc` support for official Discord), written in **Rust + GTK4 + `gtk4-layer-shell`**.
+
+> **Compatibility note:** Live cameras and zero-OAuth2 setup require **Vesktop** (or Discord with **Vencord**). Official stock Discord only has an optional `--ipc` voice-only mode that requires your own OAuth2 `client_id` + `client_secret` and does **not** expose camera video feeds.
 
 Built for compositors supporting `wlr-layer-shell` (`niri`, Sway, Hyprland, KDE Wayland) with true **click-through** support and live **hot-reload theming**.
 
