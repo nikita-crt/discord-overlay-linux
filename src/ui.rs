@@ -143,13 +143,56 @@ fn clear_box(container: &GtkBox) {
     }
 }
 
+fn select_allowed_cameras(
+    participants: &[VoiceParticipant],
+    cfg: &OverlayConfig,
+    frames: &FrameStore,
+    last_spoke: &HashMap<String, u64>,
+) -> std::collections::HashSet<String> {
+    let mut allowed = std::collections::HashSet::new();
+    let max_cams = cfg.max_cameras.max(0) as usize;
+    if !cfg.show_cameras || max_cams == 0 {
+        return allowed;
+    }
+
+    let frame_guard = match frames.lock() {
+        Ok(g) => g,
+        Err(_) => return allowed,
+    };
+
+    let mut candidates: Vec<&VoiceParticipant> = participants
+        .iter()
+        .filter(|p| p.camera_on && frame_guard.1.contains_key(&p.id))
+        .collect();
+
+    // Prioritize currently speaking, then most recently spoken, then name
+    candidates.sort_by(|a, b| {
+        b.speaking
+            .cmp(&a.speaking)
+            .then_with(|| {
+                last_spoke
+                    .get(&b.id)
+                    .copied()
+                    .unwrap_or(0)
+                    .cmp(&last_spoke.get(&a.id).copied().unwrap_or(0))
+            })
+            .then_with(|| a.display_name.to_lowercase().cmp(&b.display_name.to_lowercase()))
+    });
+
+    for p in candidates.into_iter().take(max_cams) {
+        allowed.insert(p.id.clone());
+    }
+    allowed
+}
+
 fn build_participant_widget(
     p: &VoiceParticipant,
     cfg: &OverlayConfig,
     frames: &FrameStore,
+    allowed_cameras: &std::collections::HashSet<String>,
     cam_pictures: &mut HashMap<String, Picture>,
 ) -> GtkBox {
-    let maybe_frame = if cfg.show_cameras && p.camera_on {
+    let maybe_frame = if cfg.show_cameras && p.camera_on && allowed_cameras.contains(&p.id) {
         frames
             .lock()
             .ok()
@@ -323,6 +366,7 @@ fn render_state(
     state: &OverlayState,
     cfg: &OverlayConfig,
     frames: &FrameStore,
+    last_spoke: &HashMap<String, u64>,
     cam_pictures: &mut HashMap<String, Picture>,
 ) {
     cam_pictures.clear();
@@ -374,8 +418,9 @@ fn render_state(
     }
 
     window.set_visible(true);
+    let allowed_cams = select_allowed_cameras(&state.participants, cfg, frames, last_spoke);
     for p in visible {
-        container.append(&build_participant_widget(p, cfg, frames, cam_pictures));
+        container.append(&build_participant_widget(p, cfg, frames, &allowed_cams, cam_pictures));
     }
 }
 
@@ -383,19 +428,21 @@ fn update_camera_textures_in_place(
     state: &OverlayState,
     cfg: &OverlayConfig,
     frames: &FrameStore,
+    last_spoke: &HashMap<String, u64>,
     cam_pictures: &HashMap<String, Picture>,
 ) -> bool {
-    if !cfg.show_cameras {
+    if !cfg.show_cameras || cfg.max_cameras <= 0 {
         return true;
     }
+    let allowed_cams = select_allowed_cameras(&state.participants, cfg, frames, last_spoke);
     let guard = match frames.lock() {
         Ok(g) => g,
         Err(_) => return false,
     };
 
-    // If any visible user with a frame doesn't yet have a Picture widget, request a full rebuild.
+    // If any allowed visible camera user doesn't yet have a Picture widget, trigger a rebuild.
     for p in &state.participants {
-        if !p.camera_on || (cfg.only_show_speaking && !p.speaking) {
+        if !p.camera_on || !allowed_cams.contains(&p.id) || (cfg.only_show_speaking && !p.speaking) {
             continue;
         }
         if let Some(jpeg_bytes) = guard.1.get(&p.id) {
@@ -457,6 +504,8 @@ pub fn build_overlay_window(
     let stamp_rc = Rc::new(RefCell::new(OverlayConfig::last_modified_stamp()));
     let frame_ver_rc = Rc::new(RefCell::new(0u64));
     let cam_pics_rc: Rc<RefCell<HashMap<String, Picture>>> = Rc::new(RefCell::new(HashMap::new()));
+    let last_spoke_rc: Rc<RefCell<HashMap<String, u64>>> = Rc::new(RefCell::new(HashMap::new()));
+    let spoke_seq_rc = Rc::new(RefCell::new(0u64));
 
     // Allow dragging the overlay directly with the mouse while "Vista de posición" is active.
     let drag = GestureDrag::new();
@@ -524,6 +573,7 @@ pub fn build_overlay_window(
         &initial_state,
         &initial_cfg,
         &frames,
+        &last_spoke_rc.borrow(),
         &mut cam_pics_rc.borrow_mut(),
     );
 
@@ -550,12 +600,24 @@ pub fn build_overlay_window(
     let cam_settings_c = cam_settings.clone();
     let cam_pics_c = cam_pics_rc.clone();
     let heartbeat_c = heartbeat.clone();
+    let last_spoke_c = last_spoke_rc.clone();
+    let spoke_seq_c = spoke_seq_rc.clone();
 
     glib::timeout_add_local(Duration::from_millis(16), move || {
         let mut needs_rebuild = false;
         let mut frames_updated = false;
 
         while let Ok(new_state) = rx.try_recv() {
+            {
+                let mut ls = last_spoke_c.borrow_mut();
+                let mut seq = spoke_seq_c.borrow_mut();
+                for p in &new_state.participants {
+                    if p.speaking {
+                        *seq = seq.wrapping_add(1);
+                        ls.insert(p.id.clone(), *seq);
+                    }
+                }
+            }
             *state_c.borrow_mut() = new_state;
             needs_rebuild = true;
         }
@@ -604,6 +666,7 @@ pub fn build_overlay_window(
                 &state_c.borrow(),
                 &cfg_c.borrow(),
                 &frames_c,
+                &last_spoke_c.borrow(),
                 &cam_pics_c.borrow(),
             ) {
                 needs_rebuild = true;
@@ -617,6 +680,7 @@ pub fn build_overlay_window(
                 &state_c.borrow(),
                 &cfg_c.borrow(),
                 &frames_c,
+                &last_spoke_c.borrow(),
                 &mut cam_pics_c.borrow_mut(),
             );
         }
@@ -632,6 +696,7 @@ pub fn build_overlay_window(
         let state_d = state_rc;
         let frames_d = frames;
         let cam_pics_d = cam_pics_rc;
+        let last_spoke_d = last_spoke_rc;
         let idx = Rc::new(RefCell::new(0usize));
 
         glib::timeout_add_local(Duration::from_millis(1800), move || {
@@ -648,6 +713,7 @@ pub fn build_overlay_window(
                     &st,
                     &cfg_d.borrow(),
                     &frames_d,
+                    &last_spoke_d.borrow(),
                     &mut cam_pics_d.borrow_mut(),
                 );
             }
@@ -1278,6 +1344,10 @@ pub fn build_settings_window(app: &Application, auto_start_overlay: bool) {
     cam_quality_spin.set_value(initial.camera_quality);
     add_row(18, "Calidad JPEG (0.30–0.95)", cam_quality_spin.upcast_ref());
 
+    let max_cams_spin = SpinButton::with_range(0.0, 12.0, 1.0);
+    max_cams_spin.set_value(initial.max_cameras as f64);
+    add_row(19, "Máx. cámaras en vivo (0–12)", max_cams_spin.upcast_ref());
+
     let show_names_cb = CheckButton::with_label("Mostrar nombres");
     show_names_cb.set_active(initial.show_names);
     container.append(&show_names_cb);
@@ -1412,6 +1482,7 @@ pub fn build_settings_window(app: &Application, auto_start_overlay: bool) {
         cfg.client_id = client_id_entry.text().to_string();
         cfg.camera_width = cam_w_spin.value() as i32;
         cfg.camera_height = cam_h_spin.value() as i32;
+        cfg.max_cameras = max_cams_spin.value() as i32;
         cfg.camera_fps = cam_fps_spin.value() as i32;
         cfg.camera_capture_width = cam_cap_w_spin.value() as i32;
         cfg.camera_capture_height = cam_cap_h_spin.value() as i32;

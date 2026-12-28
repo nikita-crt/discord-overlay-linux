@@ -21,7 +21,7 @@ Built for compositors supporting `wlr-layer-shell` (`niri`, Sway, Hyprland, KDE 
 ## Download & Run (AppImage — recommended)
 No sandbox setup or `gtk4-layer-shell` install needed:
 
-1. Download **`BunnyOverlay-0.3.7-x86_64.AppImage`** from [Releases](https://github.com/nikita-crt/discord-overlay-linux/releases/latest).
+1. Download **`BunnyOverlay-0.4.0-x86_64.AppImage`** from [Releases](https://github.com/nikita-crt/discord-overlay-linux/releases/latest).
 2. Double-click it (or open **Bunny Overlay** from your app launcher after integrating with Gear Lever / AppImageLauncher) — **no terminal needed!**
    - It opens the control panel **and** starts the overlay automatically in the background.
 3. Click **Conectar con Vesktop** (or install the permanent Vencord plugin below).

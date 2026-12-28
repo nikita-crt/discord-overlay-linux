@@ -33,6 +33,7 @@ pub struct CameraSettings {
     pub capture_height: i32,
     pub quality: f64,
     pub show_cameras: bool,
+    pub max_cameras: i32,
 }
 
 impl From<&OverlayConfig> for CameraSettings {
@@ -43,6 +44,7 @@ impl From<&OverlayConfig> for CameraSettings {
             capture_height: cfg.camera_capture_height.clamp(90, 720),
             quality: cfg.camera_quality.clamp(0.30, 0.95),
             show_cameras: cfg.show_cameras,
+            max_cameras: cfg.max_cameras.clamp(0, 12),
         }
     }
 }
@@ -247,7 +249,7 @@ fn handle_client(
             .ok()
             .and_then(|g| serde_json::to_string(&*g).ok())
             .unwrap_or_else(|| {
-                r#"{"fps":15,"capture_width":320,"capture_height":180,"quality":0.78,"show_cameras":true}"#
+                r#"{"fps":15,"capture_width":320,"capture_height":180,"quality":0.78,"show_cameras":true,"max_cameras":3}"#
                     .to_string()
             });
         write_http_response(&mut stream, "200 OK", &json);

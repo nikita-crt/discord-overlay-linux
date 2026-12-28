@@ -37,6 +37,7 @@ interface CameraConfig {
     capture_height: number;
     quality: number;
     show_cameras: boolean;
+    max_cameras: number;
 }
 
 let camCfg: CameraConfig = {
@@ -45,9 +46,12 @@ let camCfg: CameraConfig = {
     capture_height: 180,
     quality: 0.78,
     show_cameras: true,
+    max_cameras: 3,
 };
 
 const speakingUsers = new Set<string>();
+const lastSpokeAt = new Map<string, number>();
+let currentEffectiveFps = 15;
 const sendingFrame = new Set<string>();
 let stateTimer: number | null = null;
 let frameTimer: number | null = null;
@@ -72,12 +76,20 @@ function ensureCanvas() {
     }
 }
 
-function restartFrameTimer() {
+function effectiveFpsFor(activeCamCount: number): number {
+    const base = Math.max(1, camCfg.fps);
+    if (activeCamCount >= 4) return Math.min(base, 10);
+    return base;
+}
+
+function restartFrameTimer(fpsOverride?: number) {
     if (frameTimer !== null) {
         clearInterval(frameTimer);
         frameTimer = null;
     }
-    const intervalMs = Math.max(16, Math.round(1000 / Math.max(1, camCfg.fps)));
+    const fps = Math.max(1, fpsOverride ?? camCfg.fps);
+    currentEffectiveFps = fps;
+    const intervalMs = Math.max(16, Math.round(1000 / fps));
     frameTimer = window.setInterval(captureAndSendFrames, intervalMs);
 }
 
@@ -214,9 +226,24 @@ function getActiveVideos(): HTMLVideoElement[] {
 }
 
 function captureAndSendFrames() {
-    if (!overlayOnline || !camCfg.show_cameras) return;
-    const activeCamUsers = lastParticipants.filter(p => p.camera_on);
+    if (!overlayOnline || !camCfg.show_cameras || camCfg.max_cameras <= 0) return;
+    const activeCamUsers = lastParticipants
+        .filter(p => p.camera_on)
+        .sort((a, b) => {
+            if (a.speaking !== b.speaking) return a.speaking ? -1 : 1;
+            const ta = lastSpokeAt.get(a.id) ?? 0;
+            const tb = lastSpokeAt.get(b.id) ?? 0;
+            if (ta !== tb) return tb - ta;
+            return a.display_name.localeCompare(b.display_name);
+        });
     if (activeCamUsers.length === 0) return;
+
+    const maxCams = Math.max(0, Math.min(12, camCfg.max_cameras));
+    const targetUsers = activeCamUsers.slice(0, maxCams);
+    const desiredFps = effectiveFpsFor(targetUsers.length);
+    if (desiredFps !== currentEffectiveFps) {
+        restartFrameTimer(desiredFps);
+    }
 
     ensureCanvas();
     if (!canvas || !ctx) return;
@@ -228,7 +255,7 @@ function captureAndSendFrames() {
     const unmatchedVideos: HTMLVideoElement[] = [];
 
     for (const video of videos) {
-        const userId = matchVideoToUserId(video, activeCamUsers);
+        const userId = matchVideoToUserId(video, targetUsers);
         if (!userId || used.has(userId)) {
             unmatchedVideos.push(video);
             continue;
@@ -237,8 +264,8 @@ function captureAndSendFrames() {
         sendVideoFrame(video, userId);
     }
 
-    // Bulletproof fallback: pair any remaining visible <video> elements with remaining camera-on users
-    const remainingUsers = activeCamUsers.filter(u => !used.has(u.id));
+    // Bulletproof fallback: pair any remaining visible <video> elements with remaining target users
+    const remainingUsers = targetUsers.filter(u => !used.has(u.id));
     for (let i = 0; i < Math.min(unmatchedVideos.length, remainingUsers.length); i++) {
         sendVideoFrame(unmatchedVideos[i], remainingUsers[i].id);
     }
@@ -282,8 +309,12 @@ function sendVideoFrame(video: HTMLVideoElement, userId: string) {
 function onSpeaking(event: any) {
     const userId = event?.userId ? String(event.userId) : null;
     if (!userId) return;
-    if (event.speakingFlags > 0) speakingUsers.add(userId);
-    else speakingUsers.delete(userId);
+    if (event.speakingFlags > 0) {
+        speakingUsers.add(userId);
+        lastSpokeAt.set(userId, Date.now());
+    } else {
+        speakingUsers.delete(userId);
+    }
     sendState(true);
 }
 

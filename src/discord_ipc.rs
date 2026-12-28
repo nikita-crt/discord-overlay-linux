@@ -63,44 +63,16 @@ impl OverlayState {
     pub fn demo() -> Self {
         Self {
             status: ConnectionStatus::Connected("Modo Demo".to_string()),
-            channel_name: Some("General (Demo)".to_string()),
+            channel_name: Some("General (Demo 8)".to_string()),
             participants: vec![
-                VoiceParticipant {
-                    id: "1".to_string(),
-                    display_name: "Alex".to_string(),
-                    avatar_hash: None,
-                    speaking: true,
-                    muted: false,
-                    deafened: false,
-                    camera_on: true,
-                },
-                VoiceParticipant {
-                    id: "2".to_string(),
-                    display_name: "Sofía".to_string(),
-                    avatar_hash: None,
-                    speaking: false,
-                    muted: false,
-                    deafened: false,
-                    camera_on: false,
-                },
-                VoiceParticipant {
-                    id: "3".to_string(),
-                    display_name: "Mateo".to_string(),
-                    avatar_hash: None,
-                    speaking: false,
-                    muted: true,
-                    deafened: false,
-                    camera_on: false,
-                },
-                VoiceParticipant {
-                    id: "4".to_string(),
-                    display_name: "Valentina".to_string(),
-                    avatar_hash: None,
-                    speaking: false,
-                    muted: true,
-                    deafened: true,
-                    camera_on: true,
-                },
+                VoiceParticipant { id: "1".into(), display_name: "Alex".into(), avatar_hash: None, speaking: true, muted: false, deafened: false, camera_on: true },
+                VoiceParticipant { id: "2".into(), display_name: "Diego".into(), avatar_hash: None, speaking: false, muted: false, deafened: false, camera_on: true },
+                VoiceParticipant { id: "3".into(), display_name: "Elena".into(), avatar_hash: None, speaking: false, muted: false, deafened: false, camera_on: false },
+                VoiceParticipant { id: "4".into(), display_name: "Lucas".into(), avatar_hash: None, speaking: false, muted: true, deafened: false, camera_on: true },
+                VoiceParticipant { id: "5".into(), display_name: "Mateo".into(), avatar_hash: None, speaking: false, muted: true, deafened: false, camera_on: false },
+                VoiceParticipant { id: "6".into(), display_name: "Nana".into(), avatar_hash: None, speaking: false, muted: false, deafened: true, camera_on: true },
+                VoiceParticipant { id: "7".into(), display_name: "Sofía".into(), avatar_hash: None, speaking: false, muted: false, deafened: false, camera_on: true },
+                VoiceParticipant { id: "8".into(), display_name: "Valentina".into(), avatar_hash: None, speaking: false, muted: false, deafened: false, camera_on: false },
             ],
         }
     }
