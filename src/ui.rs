@@ -1,0 +1,689 @@
+use crate::avatars;
+use crate::bridge::{CameraSettings, CameraSettingsStore, FrameStore};
+use crate::config::{AnchorPosition, Orientation, OverlayConfig, ThemePreset};
+use crate::discord_ipc::{ConnectionStatus, OverlayState, VoiceParticipant};
+use gtk4::cairo::Region;
+use gtk4::gdk;
+use gtk4::glib;
+use gtk4::prelude::*;
+use gtk4::{
+    Align, Application, ApplicationWindow, Box as GtkBox, Button, CheckButton, CssProvider,
+    DropDown, Entry, Grid, Label, Orientation as GtkOrientation, Picture, ScrolledWindow,
+    SpinButton, StringList,
+};
+use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::mpsc::Receiver;
+use std::thread;
+use std::time::Duration;
+
+fn apply_css(provider: &CssProvider, cfg: &OverlayConfig) {
+    provider.load_from_string(&cfg.build_css());
+}
+
+fn apply_layer_anchor(window: &ApplicationWindow, cfg: &OverlayConfig) {
+    let edges = [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right];
+    for edge in edges {
+        window.set_anchor(edge, false);
+        window.set_margin(edge, 0);
+    }
+
+    match cfg.anchor {
+        AnchorPosition::TopLeft => {
+            window.set_anchor(Edge::Top, true);
+            window.set_anchor(Edge::Left, true);
+            window.set_margin(Edge::Top, cfg.margin_y);
+            window.set_margin(Edge::Left, cfg.margin_x);
+        }
+        AnchorPosition::TopRight => {
+            window.set_anchor(Edge::Top, true);
+            window.set_anchor(Edge::Right, true);
+            window.set_margin(Edge::Top, cfg.margin_y);
+            window.set_margin(Edge::Right, cfg.margin_x);
+        }
+        AnchorPosition::BottomLeft => {
+            window.set_anchor(Edge::Bottom, true);
+            window.set_anchor(Edge::Left, true);
+            window.set_margin(Edge::Bottom, cfg.margin_y);
+            window.set_margin(Edge::Left, cfg.margin_x);
+        }
+        AnchorPosition::BottomRight => {
+            window.set_anchor(Edge::Bottom, true);
+            window.set_anchor(Edge::Right, true);
+            window.set_margin(Edge::Bottom, cfg.margin_y);
+            window.set_margin(Edge::Right, cfg.margin_x);
+        }
+        AnchorPosition::Left => {
+            window.set_anchor(Edge::Left, true);
+            window.set_margin(Edge::Left, cfg.margin_x);
+        }
+        AnchorPosition::Right => {
+            window.set_anchor(Edge::Right, true);
+            window.set_margin(Edge::Right, cfg.margin_x);
+        }
+    }
+}
+
+fn apply_click_through(window: &ApplicationWindow, enabled: bool) {
+    if let Some(surface) = window.surface() {
+        if enabled {
+            let empty = Region::create();
+            surface.set_input_region(Some(&empty));
+        } else {
+            surface.set_input_region(None);
+        }
+    }
+    window.set_can_target(!enabled);
+}
+
+fn clear_box(container: &GtkBox) {
+    while let Some(child) = container.first_child() {
+        container.remove(&child);
+    }
+}
+
+fn build_participant_widget(
+    p: &VoiceParticipant,
+    cfg: &OverlayConfig,
+    frames: &FrameStore,
+) -> GtkBox {
+    let maybe_frame = if cfg.show_cameras && p.camera_on {
+        frames
+            .lock()
+            .ok()
+            .and_then(|g| g.1.get(&p.id).cloned())
+    } else {
+        None
+    };
+
+    if let Some(jpeg_bytes) = maybe_frame {
+        let bytes = glib::Bytes::from(&jpeg_bytes);
+        if let Ok(texture) = gdk::Texture::from_bytes(&bytes) {
+            let card = GtkBox::new(GtkOrientation::Vertical, 4);
+            card.add_css_class("participant");
+            card.add_css_class("has-camera");
+            if p.speaking {
+                card.add_css_class("speaking");
+            }
+            if p.muted || p.deafened {
+                card.add_css_class("muted");
+            }
+            card.set_halign(Align::Start);
+            card.set_valign(Align::Center);
+
+            let cam_frame = GtkBox::new(GtkOrientation::Vertical, 0);
+            cam_frame.add_css_class("camera-frame");
+            cam_frame.set_overflow(gtk4::Overflow::Hidden);
+            let cw = cfg.camera_width.max(80);
+            let ch = cfg.camera_height.max(50);
+            cam_frame.set_size_request(cw, ch);
+
+            let pic = Picture::for_paintable(&texture);
+            pic.set_size_request(cw, ch);
+            pic.set_can_shrink(true);
+            pic.set_content_fit(gtk4::ContentFit::Cover);
+            cam_frame.append(&pic);
+            card.append(&cam_frame);
+
+            let footer = GtkBox::new(GtkOrientation::Horizontal, 6);
+            footer.set_halign(Align::Fill);
+            footer.set_valign(Align::Center);
+
+            if cfg.show_names {
+                let name = Label::new(Some(&p.display_name));
+                name.add_css_class("display-name");
+                name.set_halign(Align::Start);
+                name.set_hexpand(true);
+                footer.append(&name);
+            }
+
+            if cfg.show_status_icons {
+                let icons = GtkBox::new(GtkOrientation::Horizontal, 4);
+                icons.add_css_class("status-icons");
+                if p.deafened {
+                    let deaf = Label::new(Some("DEAF"));
+                    deaf.add_css_class("status-chip");
+                    icons.append(&deaf);
+                } else if p.muted {
+                    let mute = Label::new(Some("MUTE"));
+                    mute.add_css_class("status-chip");
+                    icons.append(&mute);
+                }
+                if icons.first_child().is_some() {
+                    footer.append(&icons);
+                }
+            }
+
+            if footer.first_child().is_some() {
+                card.append(&footer);
+            }
+            return card;
+        }
+    }
+
+    let card = GtkBox::new(GtkOrientation::Horizontal, 8);
+    card.add_css_class("participant");
+    if p.speaking {
+        card.add_css_class("speaking");
+    }
+    if p.muted || p.deafened {
+        card.add_css_class("muted");
+    }
+    card.set_halign(Align::Start);
+    card.set_valign(Align::Center);
+
+    let avatar_frame = GtkBox::new(GtkOrientation::Vertical, 0);
+    avatar_frame.add_css_class("avatar-frame");
+    avatar_frame.set_halign(Align::Center);
+    avatar_frame.set_valign(Align::Center);
+    avatar_frame.set_size_request(cfg.avatar_size, cfg.avatar_size);
+    avatar_frame.set_overflow(gtk4::Overflow::Hidden);
+
+    let mut avatar_loaded = false;
+    if let Some(ref hash) = p.avatar_hash {
+        let local_path = avatars::cached_avatar_path(&p.id, hash);
+        if local_path.exists() {
+            let pic = Picture::for_filename(&local_path);
+            pic.set_size_request(cfg.avatar_size, cfg.avatar_size);
+            pic.set_can_shrink(true);
+            avatar_frame.append(&pic);
+            avatar_loaded = true;
+        } else {
+            let uid = p.id.clone();
+            let h = hash.clone();
+            thread::spawn(move || {
+                let _ = avatars::fetch_avatar_if_needed(&uid, &h);
+            });
+        }
+    }
+
+    if !avatar_loaded {
+        let initials = Label::new(Some(&p.initials()));
+        initials.add_css_class("avatar-fallback");
+        initials.set_halign(Align::Center);
+        initials.set_valign(Align::Center);
+        initials.set_vexpand(true);
+        initials.set_hexpand(true);
+        avatar_frame.append(&initials);
+    }
+
+    card.append(&avatar_frame);
+
+    if cfg.show_names {
+        let name = Label::new(Some(&p.display_name));
+        name.add_css_class("display-name");
+        name.set_halign(Align::Start);
+        name.set_valign(Align::Center);
+        card.append(&name);
+    }
+
+    if cfg.show_status_icons {
+        let icons = GtkBox::new(GtkOrientation::Horizontal, 4);
+        icons.add_css_class("status-icons");
+        icons.set_valign(Align::Center);
+
+        if p.camera_on {
+            let cam = Label::new(Some("CAM"));
+            cam.add_css_class("status-chip");
+            cam.add_css_class("cam");
+            icons.append(&cam);
+        }
+        if p.deafened {
+            let deaf = Label::new(Some("DEAF"));
+            deaf.add_css_class("status-chip");
+            icons.append(&deaf);
+        } else if p.muted {
+            let mute = Label::new(Some("MUTE"));
+            mute.add_css_class("status-chip");
+            icons.append(&mute);
+        }
+
+        if icons.first_child().is_some() {
+            card.append(&icons);
+        }
+    }
+
+    card
+}
+
+fn render_state(
+    container: &GtkBox,
+    window: &ApplicationWindow,
+    state: &OverlayState,
+    cfg: &OverlayConfig,
+    frames: &FrameStore,
+) {
+    clear_box(container);
+
+    let gtk_orient = match cfg.orientation {
+        Orientation::Vertical => GtkOrientation::Vertical,
+        Orientation::Horizontal => GtkOrientation::Horizontal,
+    };
+    container.set_orientation(gtk_orient);
+    container.set_spacing(cfg.spacing.max(0));
+
+    let visible: Vec<&VoiceParticipant> = state
+        .participants
+        .iter()
+        .filter(|p| !cfg.only_show_speaking || p.speaking)
+        .collect();
+
+    if visible.is_empty() {
+        if cfg.hide_when_empty {
+            window.set_visible(false);
+            return;
+        }
+        window.set_visible(true);
+        let msg = match &state.status {
+            ConnectionStatus::WaitingForSocket => "Esperando Discord o Vesktop...",
+            ConnectionStatus::Connecting => "Conectando a Discord IPC...",
+            ConnectionStatus::Disconnected(e) => e.as_str(),
+            ConnectionStatus::Connected(_) => "Sin llamada de voz activa",
+        };
+        let banner = Label::new(Some(msg));
+        banner.add_css_class("status-banner");
+        container.append(&banner);
+        return;
+    }
+
+    window.set_visible(true);
+    for p in visible {
+        container.append(&build_participant_widget(p, cfg, frames));
+    }
+}
+
+pub fn build_overlay_window(
+    app: &Application,
+    initial_cfg: OverlayConfig,
+    initial_state: OverlayState,
+    rx: Receiver<OverlayState>,
+    frames: FrameStore,
+    cam_settings: CameraSettingsStore,
+    demo_mode: bool,
+) {
+    let window = ApplicationWindow::builder()
+        .application(app)
+        .title("Discord Overlay Linux")
+        .decorated(false)
+        .resizable(false)
+        .build();
+    window.add_css_class("overlay-window");
+
+    window.init_layer_shell();
+    window.set_namespace(Some("discord-overlay-linux"));
+    window.set_layer(Layer::Overlay);
+    window.set_keyboard_mode(KeyboardMode::None);
+    window.set_exclusive_zone(-1);
+    apply_layer_anchor(&window, &initial_cfg);
+
+    let css_provider = CssProvider::new();
+    apply_css(&css_provider, &initial_cfg);
+    if let Some(display) = gdk::Display::default() {
+        gtk4::style_context_add_provider_for_display(
+            &display,
+            &css_provider,
+            gtk4::STYLE_PROVIDER_PRIORITY_USER,
+        );
+    }
+
+    let root = GtkBox::new(GtkOrientation::Vertical, initial_cfg.spacing);
+    root.add_css_class("overlay-root");
+    window.set_child(Some(&root));
+
+    let cfg_rc = Rc::new(RefCell::new(initial_cfg.clone()));
+    let state_rc = Rc::new(RefCell::new(initial_state.clone()));
+    let stamp_rc = Rc::new(RefCell::new(OverlayConfig::last_modified_stamp()));
+    let frame_ver_rc = Rc::new(RefCell::new(0u64));
+
+    render_state(&root, &window, &initial_state, &initial_cfg, &frames);
+
+    window.connect_realize({
+        let cfg_rc = cfg_rc.clone();
+        move |win| {
+            apply_click_through(win, cfg_rc.borrow().click_through);
+        }
+    });
+
+    window.present();
+    apply_click_through(&window, initial_cfg.click_through);
+
+    // Poll IPC/bridge updates, live camera frames, and hot-reload config.toml / custom.css
+    let root_c = root.clone();
+    let win_c = window.clone();
+    let css_c = css_provider.clone();
+    let cfg_c = cfg_rc.clone();
+    let state_c = state_rc.clone();
+    let stamp_c = stamp_rc.clone();
+    let frames_c = frames.clone();
+    let frame_ver_c = frame_ver_rc.clone();
+    let cam_settings_c = cam_settings.clone();
+
+    glib::timeout_add_local(Duration::from_millis(16), move || {
+        let mut needs_render = false;
+
+        while let Ok(new_state) = rx.try_recv() {
+            *state_c.borrow_mut() = new_state;
+            needs_render = true;
+        }
+
+        if let Ok(guard) = frames_c.lock() {
+            if guard.0 != *frame_ver_c.borrow() {
+                *frame_ver_c.borrow_mut() = guard.0;
+                needs_render = true;
+            }
+        }
+
+        let current_stamp = OverlayConfig::last_modified_stamp();
+        if current_stamp != *stamp_c.borrow() {
+            *stamp_c.borrow_mut() = current_stamp;
+            let new_cfg = OverlayConfig::load_or_create();
+            apply_css(&css_c, &new_cfg);
+            apply_layer_anchor(&win_c, &new_cfg);
+            apply_click_through(&win_c, new_cfg.click_through);
+            if let Ok(mut cs) = cam_settings_c.lock() {
+                *cs = CameraSettings::from(&new_cfg);
+            }
+            *cfg_c.borrow_mut() = new_cfg;
+            needs_render = true;
+        }
+
+        if needs_render {
+            render_state(&root_c, &win_c, &state_c.borrow(), &cfg_c.borrow(), &frames_c);
+        }
+
+        glib::ControlFlow::Continue
+    });
+
+    // In demo mode, animate who is speaking so the user can preview their custom visuals live.
+    if demo_mode {
+        let root_d = root;
+        let win_d = window;
+        let cfg_d = cfg_rc;
+        let state_d = state_rc;
+        let frames_d = frames;
+        let idx = Rc::new(RefCell::new(0usize));
+
+        glib::timeout_add_local(Duration::from_millis(1800), move || {
+            let mut st = state_d.borrow_mut();
+            if !st.participants.is_empty() {
+                let cur = *idx.borrow() % st.participants.len();
+                for (i, p) in st.participants.iter_mut().enumerate() {
+                    p.speaking = i == cur;
+                }
+                *idx.borrow_mut() = cur + 1;
+                render_state(&root_d, &win_d, &st, &cfg_d.borrow(), &frames_d);
+            }
+            glib::ControlFlow::Continue
+        });
+    }
+}
+
+pub fn build_settings_window(app: &Application) {
+    let initial = OverlayConfig::load_or_create();
+    let _ = OverlayConfig::ensure_custom_css_template();
+
+    let window = ApplicationWindow::builder()
+        .application(app)
+        .title("Personalizar Discord Overlay Linux")
+        .default_width(440)
+        .default_height(620)
+        .build();
+
+    let scroller = ScrolledWindow::new();
+    let container = GtkBox::new(GtkOrientation::Vertical, 12);
+    container.set_margin_top(16);
+    container.set_margin_bottom(16);
+    container.set_margin_start(18);
+    container.set_margin_end(18);
+    scroller.set_child(Some(&container));
+    window.set_child(Some(&scroller));
+
+    let heading = Label::new(Some("Personalización visual del overlay"));
+    heading.add_css_class("title-3");
+    heading.set_halign(Align::Start);
+    container.append(&heading);
+
+    let sub = Label::new(Some(
+        "Los cambios se guardan en config.toml y el overlay los recarga en vivo.",
+    ));
+    sub.set_wrap(true);
+    sub.set_halign(Align::Start);
+    container.append(&sub);
+
+    let grid = Grid::new();
+    grid.set_row_spacing(10);
+    grid.set_column_spacing(12);
+    container.append(&grid);
+
+    let add_row = |row: i32, text: &str, widget: &gtk4::Widget| {
+        let lbl = Label::new(Some(text));
+        lbl.set_halign(Align::Start);
+        grid.attach(&lbl, 0, row, 1, 1);
+        widget.set_hexpand(true);
+        grid.attach(widget, 1, row, 1, 1);
+    };
+
+    // Theme preset
+    let themes = StringList::new(&["discord", "minimal", "neon", "catppuccin", "custom"]);
+    let theme_dd = DropDown::new(Some(themes), None::<gtk4::Expression>);
+    theme_dd.set_selected(match initial.theme {
+        ThemePreset::Discord => 0,
+        ThemePreset::Minimal => 1,
+        ThemePreset::Neon => 2,
+        ThemePreset::Catppuccin => 3,
+        ThemePreset::Custom => 4,
+    });
+    add_row(0, "Tema", theme_dd.upcast_ref());
+
+    // Anchor
+    let anchors = StringList::new(&[
+        "top-left",
+        "top-right",
+        "bottom-left",
+        "bottom-right",
+        "left",
+        "right",
+    ]);
+    let anchor_dd = DropDown::new(Some(anchors), None::<gtk4::Expression>);
+    anchor_dd.set_selected(match initial.anchor {
+        AnchorPosition::TopLeft => 0,
+        AnchorPosition::TopRight => 1,
+        AnchorPosition::BottomLeft => 2,
+        AnchorPosition::BottomRight => 3,
+        AnchorPosition::Left => 4,
+        AnchorPosition::Right => 5,
+    });
+    add_row(1, "Posición", anchor_dd.upcast_ref());
+
+    // Orientation
+    let orients = StringList::new(&["vertical", "horizontal"]);
+    let orient_dd = DropDown::new(Some(orients), None::<gtk4::Expression>);
+    orient_dd.set_selected(match initial.orientation {
+        Orientation::Vertical => 0,
+        Orientation::Horizontal => 1,
+    });
+    add_row(2, "Orientación", orient_dd.upcast_ref());
+
+    let avatar_spin = SpinButton::with_range(20.0, 96.0, 2.0);
+    avatar_spin.set_value(initial.avatar_size as f64);
+    add_row(3, "Tamaño avatar (px)", avatar_spin.upcast_ref());
+
+    let font_spin = SpinButton::with_range(9.0, 28.0, 1.0);
+    font_spin.set_value(initial.font_size as f64);
+    add_row(4, "Tamaño texto (px)", font_spin.upcast_ref());
+
+    let spacing_spin = SpinButton::with_range(0.0, 32.0, 1.0);
+    spacing_spin.set_value(initial.spacing as f64);
+    add_row(5, "Espaciado (px)", spacing_spin.upcast_ref());
+
+    let radius_spin = SpinButton::with_range(0.0, 999.0, 1.0);
+    radius_spin.set_value(initial.border_radius as f64);
+    add_row(6, "Borde redondeado", radius_spin.upcast_ref());
+
+    let opacity_spin = SpinButton::with_range(0.1, 1.0, 0.02);
+    opacity_spin.set_value(initial.opacity);
+    add_row(7, "Opacidad", opacity_spin.upcast_ref());
+
+    let margin_x_spin = SpinButton::with_range(0.0, 200.0, 2.0);
+    margin_x_spin.set_value(initial.margin_x as f64);
+    add_row(8, "Margen X (px)", margin_x_spin.upcast_ref());
+
+    let margin_y_spin = SpinButton::with_range(0.0, 200.0, 2.0);
+    margin_y_spin.set_value(initial.margin_y as f64);
+    add_row(9, "Margen Y (px)", margin_y_spin.upcast_ref());
+
+    let speaking_entry = Entry::builder().text(&initial.speaking_color).build();
+    add_row(10, "Color al hablar", speaking_entry.upcast_ref());
+
+    let bg_entry = Entry::builder().text(&initial.background_color).build();
+    add_row(11, "Color fondo", bg_entry.upcast_ref());
+
+    let text_entry = Entry::builder().text(&initial.text_color).build();
+    add_row(12, "Color texto", text_entry.upcast_ref());
+
+    let client_id_entry = Entry::builder().text(&initial.client_id).build();
+    add_row(13, "Discord Client ID", client_id_entry.upcast_ref());
+
+    let cam_w_spin = SpinButton::with_range(80.0, 480.0, 8.0);
+    cam_w_spin.set_value(initial.camera_width as f64);
+    add_row(14, "Ancho cámara (px)", cam_w_spin.upcast_ref());
+
+    let cam_h_spin = SpinButton::with_range(50.0, 320.0, 5.0);
+    cam_h_spin.set_value(initial.camera_height as f64);
+    add_row(15, "Alto cámara (px)", cam_h_spin.upcast_ref());
+
+    let cam_fps_spin = SpinButton::with_range(5.0, 60.0, 1.0);
+    cam_fps_spin.set_value(initial.camera_fps as f64);
+    add_row(16, "FPS cámaras (5–60)", cam_fps_spin.upcast_ref());
+
+    let cam_cap_w_spin = SpinButton::with_range(160.0, 1280.0, 16.0);
+    cam_cap_w_spin.set_value(initial.camera_capture_width as f64);
+    add_row(17, "Resolución captura (ancho)", cam_cap_w_spin.upcast_ref());
+
+    let cam_cap_h_spin = SpinButton::with_range(90.0, 720.0, 9.0);
+    cam_cap_h_spin.set_value(initial.camera_capture_height as f64);
+    add_row(18, "Resolución captura (alto)", cam_cap_h_spin.upcast_ref());
+
+    let cam_quality_spin = SpinButton::with_range(0.30, 0.95, 0.05);
+    cam_quality_spin.set_value(initial.camera_quality);
+    add_row(19, "Calidad JPEG (0.30–0.95)", cam_quality_spin.upcast_ref());
+
+    let show_names_cb = CheckButton::with_label("Mostrar nombres");
+    show_names_cb.set_active(initial.show_names);
+    container.append(&show_names_cb);
+
+    let show_icons_cb = CheckButton::with_label("Mostrar iconos de estado (MUTE / DEAF / CAM)");
+    show_icons_cb.set_active(initial.show_status_icons);
+    container.append(&show_icons_cb);
+
+    let show_cams_cb = CheckButton::with_label("Mostrar cámaras en vivo (Fase 2)");
+    show_cams_cb.set_active(initial.show_cameras);
+    container.append(&show_cams_cb);
+
+    let only_speaking_cb = CheckButton::with_label("Solo mostrar a quien está hablando");
+    only_speaking_cb.set_active(initial.only_show_speaking);
+    container.append(&only_speaking_cb);
+
+    let hide_empty_cb = CheckButton::with_label("Ocultar cuando no hay llamada");
+    hide_empty_cb.set_active(initial.hide_when_empty);
+    container.append(&hide_empty_cb);
+
+    let click_through_cb = CheckButton::with_label("Click-through (los clics atraviesan el overlay)");
+    click_through_cb.set_active(initial.click_through);
+    container.append(&click_through_cb);
+
+    let status_lbl = Label::new(Some(""));
+    status_lbl.set_halign(Align::Start);
+    container.append(&status_lbl);
+
+    let save_btn = Button::with_label("Guardar y aplicar");
+    save_btn.add_css_class("suggested-action");
+    container.append(&save_btn);
+
+    let css_note = Label::new(Some(&format!(
+        "CSS avanzado: {}",
+        OverlayConfig::custom_css_path().display()
+    )));
+    css_note.set_wrap(true);
+    css_note.set_halign(Align::Start);
+    container.append(&css_note);
+
+    // Selecting a preset updates the color/radius fields immediately
+    let speaking_c = speaking_entry.clone();
+    let bg_c = bg_entry.clone();
+    let text_c = text_entry.clone();
+    let radius_c = radius_spin.clone();
+    let opacity_c = opacity_spin.clone();
+    theme_dd.connect_selected_notify(move |dd| {
+        let preset = match dd.selected() {
+            0 => ThemePreset::Discord,
+            1 => ThemePreset::Minimal,
+            2 => ThemePreset::Neon,
+            3 => ThemePreset::Catppuccin,
+            _ => ThemePreset::Custom,
+        };
+        if preset != ThemePreset::Custom {
+            let mut tmp = OverlayConfig::default();
+            tmp.apply_preset(preset);
+            speaking_c.set_text(&tmp.speaking_color);
+            bg_c.set_text(&tmp.background_color);
+            text_c.set_text(&tmp.text_color);
+            radius_c.set_value(tmp.border_radius as f64);
+            opacity_c.set_value(tmp.opacity);
+        }
+    });
+
+    save_btn.connect_clicked(move |_| {
+        let mut cfg = OverlayConfig::default();
+        cfg.theme = match theme_dd.selected() {
+            0 => ThemePreset::Discord,
+            1 => ThemePreset::Minimal,
+            2 => ThemePreset::Neon,
+            3 => ThemePreset::Catppuccin,
+            _ => ThemePreset::Custom,
+        };
+        cfg.anchor = match anchor_dd.selected() {
+            0 => AnchorPosition::TopLeft,
+            1 => AnchorPosition::TopRight,
+            2 => AnchorPosition::BottomLeft,
+            3 => AnchorPosition::BottomRight,
+            4 => AnchorPosition::Left,
+            _ => AnchorPosition::Right,
+        };
+        cfg.orientation = match orient_dd.selected() {
+            0 => Orientation::Vertical,
+            _ => Orientation::Horizontal,
+        };
+        cfg.avatar_size = avatar_spin.value() as i32;
+        cfg.font_size = font_spin.value() as i32;
+        cfg.spacing = spacing_spin.value() as i32;
+        cfg.border_radius = radius_spin.value() as i32;
+        cfg.opacity = opacity_spin.value();
+        cfg.margin_x = margin_x_spin.value() as i32;
+        cfg.margin_y = margin_y_spin.value() as i32;
+        cfg.speaking_color = speaking_entry.text().to_string();
+        cfg.background_color = bg_entry.text().to_string();
+        cfg.text_color = text_entry.text().to_string();
+        cfg.client_id = client_id_entry.text().to_string();
+        cfg.camera_width = cam_w_spin.value() as i32;
+        cfg.camera_height = cam_h_spin.value() as i32;
+        cfg.camera_fps = cam_fps_spin.value() as i32;
+        cfg.camera_capture_width = cam_cap_w_spin.value() as i32;
+        cfg.camera_capture_height = cam_cap_h_spin.value() as i32;
+        cfg.camera_quality = cam_quality_spin.value();
+        cfg.show_names = show_names_cb.is_active();
+        cfg.show_status_icons = show_icons_cb.is_active();
+        cfg.show_cameras = show_cams_cb.is_active();
+        cfg.only_show_speaking = only_speaking_cb.is_active();
+        cfg.hide_when_empty = hide_empty_cb.is_active();
+        cfg.click_through = click_through_cb.is_active();
+
+        match cfg.save() {
+            Ok(()) => status_lbl.set_text("Guardado. El overlay se actualizará automáticamente."),
+            Err(e) => status_lbl.set_text(&format!("Error al guardar: {e}")),
+        }
+    });
+
+    window.present();
+}

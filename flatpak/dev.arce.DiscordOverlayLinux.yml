@@ -1,0 +1,53 @@
+app-id: dev.arce.DiscordOverlayLinux
+runtime: org.gnome.Platform
+runtime-version: '48'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: discord-overlay-linux
+
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --share=network
+  - --device=dri
+  - --filesystem=xdg-run/discord-ipc-0:ro
+  - --filesystem=xdg-run/app/com.discordapp.Discord:ro
+  - --filesystem=xdg-run/.flatpak/dev.vencord.Vesktop/xdg-run:ro
+
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+  env:
+    CARGO_HOME: /run/build/discord-overlay-linux/cargo
+  build-args:
+    - --share=network
+
+modules:
+  - name: gtk4-layer-shell
+    buildsystem: meson
+    config-opts:
+      - -Dexamples=false
+      - -Ddocs=false
+      - -Dtests=false
+      - -Dvapi=false
+      - -Dintrospection=false
+    sources:
+      - type: archive
+        url: https://github.com/wmww/gtk4-layer-shell/archive/refs/tags/v1.3.0.tar.gz
+        sha256: SKIP
+
+  - name: discord-overlay-linux
+    buildsystem: simple
+    build-commands:
+      - cargo build --release
+      - install -Dm755 target/release/discord-overlay-linux /app/bin/discord-overlay-linux
+      - install -Dm644 flatpak/dev.arce.DiscordOverlayLinux.desktop /app/share/applications/dev.arce.DiscordOverlayLinux.desktop
+      - install -Dm644 flatpak/dev.arce.DiscordOverlayLinux-settings.desktop /app/share/applications/dev.arce.DiscordOverlayLinux-settings.desktop
+      - install -Dm644 flatpak/dev.arce.DiscordOverlayLinux.metainfo.xml /app/share/metainfo/dev.arce.DiscordOverlayLinux.metainfo.xml
+      - install -Dm644 flatpak/dev.arce.DiscordOverlayLinux.svg /app/share/icons/hicolor/scalable/apps/dev.arce.DiscordOverlayLinux.svg
+      - install -Dm644 vesktop-bridge/console-snippet.js /app/share/discord-overlay-linux/console-snippet.js
+      - install -Dm644 vesktop-bridge/index.ts /app/share/discord-overlay-linux/vencord-plugin/index.ts
+    sources:
+      - type: dir
+        path: ..

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>dev.arce.DiscordOverlayLinux</id>
+  <name>Discord Overlay Linux</name>
+  <summary>Wayland voice and live camera overlay for Vesktop and Discord</summary>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <description>
+    <p>
+      Lightweight Wayland overlay built with Rust, GTK4, and gtk4-layer-shell.
+      Displays active call participants, avatars, speaking highlights, mute/deafen
+      status chips, and live camera tiles over fullscreen apps and games with true
+      click-through support.
+    </p>
+  </description>
+  <launchable type="desktop-id">dev.arce.DiscordOverlayLinux.desktop</launchable>
+  <url type="homepage">https://github.com/santiagoarce-rgb/discord-overlay-linux</url>
+  <url type="bugtracker">https://github.com/santiagoarce-rgb/discord-overlay-linux/issues</url>
+  <releases>
+    <release version="0.1.0" date="2026-12-28">
+      <description>
+        <p>Initial release with Wayland layer-shell voice overlay, Vesktop local bridge, live cameras, dynamic FPS/resolution settings, and hot-reload theming.</p>
+      </description>
+    </release>
+  </releases>
+  <content_rating type="oars-1.1" />
+</component>

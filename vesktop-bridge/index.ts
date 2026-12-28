@@ -1,0 +1,268 @@
+/*
+ * Vencord UserPlugin: DiscordOverlayBridge (Fase 2+: voz + cámaras con auto-sync FPS/resolución)
+ * Sincroniza FPS, resolución y calidad JPEG desde http://127.0.0.1:17420/config
+ */
+
+import definePlugin from "@utils/types";
+import { FluxDispatcher, SelectedChannelStore, UserStore, ChannelStore } from "@webpack/common";
+import { findStoreLazy } from "@webpack";
+
+const BASE_URL = "http://127.0.0.1:17420";
+const STATE_URL = `${BASE_URL}/state`;
+const FRAME_URL = `${BASE_URL}/frame`;
+const CONFIG_URL = `${BASE_URL}/config`;
+
+const VoiceStateStore = findStoreLazy("VoiceStateStore");
+
+interface BridgeUser {
+    id: string;
+    display_name: string;
+    username: string;
+    avatar_hash: string | null;
+    speaking: boolean;
+    muted: boolean;
+    deafened: boolean;
+    camera_on: boolean;
+}
+
+interface CameraConfig {
+    fps: number;
+    capture_width: number;
+    capture_height: number;
+    quality: number;
+    show_cameras: boolean;
+}
+
+let camCfg: CameraConfig = {
+    fps: 15,
+    capture_width: 320,
+    capture_height: 180,
+    quality: 0.78,
+    show_cameras: true,
+};
+
+const speakingUsers = new Set<string>();
+const sendingFrame = new Set<string>();
+let stateTimer: number | null = null;
+let frameTimer: number | null = null;
+let configTimer: number | null = null;
+let lastPayload = "";
+let lastParticipants: BridgeUser[] = [];
+let canvas: HTMLCanvasElement | null = null;
+let ctx: CanvasRenderingContext2D | null = null;
+
+function ensureCanvas() {
+    if (!canvas) {
+        canvas = document.createElement("canvas");
+        canvas.width = camCfg.capture_width;
+        canvas.height = camCfg.capture_height;
+        ctx = canvas.getContext("2d");
+    }
+}
+
+function restartFrameTimer() {
+    if (frameTimer !== null) {
+        clearInterval(frameTimer);
+        frameTimer = null;
+    }
+    const intervalMs = Math.max(16, Math.round(1000 / Math.max(1, camCfg.fps)));
+    frameTimer = window.setInterval(captureAndSendFrames, intervalMs);
+}
+
+async function syncConfig() {
+    try {
+        const resp = await fetch(CONFIG_URL);
+        if (!resp.ok) return;
+        const next: Partial<CameraConfig> = await resp.json();
+        const fpsChanged = next.fps && next.fps !== camCfg.fps;
+        const sizeChanged =
+            (next.capture_width && next.capture_width !== camCfg.capture_width) ||
+            (next.capture_height && next.capture_height !== camCfg.capture_height);
+
+        camCfg = { ...camCfg, ...next };
+        if (sizeChanged && canvas) {
+            canvas.width = camCfg.capture_width;
+            canvas.height = camCfg.capture_height;
+        }
+        if (fpsChanged) {
+            restartFrameTimer();
+        }
+    } catch {
+        // overlay offline
+    }
+}
+
+function buildPayload() {
+    const channelId = SelectedChannelStore.getVoiceChannelId();
+    if (!channelId) {
+        lastParticipants = [];
+        return { channel_name: null, participants: [] };
+    }
+
+    const channel = ChannelStore.getChannel(channelId);
+    const states = VoiceStateStore.getVoiceStatesForChannel(channelId) ?? {};
+
+    const participants: BridgeUser[] = Object.values(states).map((vs: any) => {
+        const user = UserStore.getUser(vs.userId);
+        return {
+            id: String(vs.userId),
+            display_name: String(user?.globalName || user?.username || vs.userId),
+            username: String(user?.username || ""),
+            avatar_hash: user?.avatar ?? null,
+            speaking: speakingUsers.has(String(vs.userId)),
+            muted: Boolean(vs.selfMute || vs.mute),
+            deafened: Boolean(vs.selfDeaf || vs.deaf),
+            camera_on: Boolean(vs.selfVideo),
+        };
+    });
+
+    lastParticipants = participants;
+    return {
+        channel_name: channel?.name ?? null,
+        participants,
+    };
+}
+
+function sendState(force = false) {
+    const json = JSON.stringify(buildPayload());
+    if (!force && json === lastPayload) return;
+    lastPayload = json;
+
+    fetch(STATE_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: json,
+    }).catch(() => {});
+}
+
+function matchVideoToUserId(video: HTMLVideoElement, activeCamUsers: BridgeUser[]): string | null {
+    const direct = video.closest("[data-user-id]")?.getAttribute("data-user-id");
+    if (direct && activeCamUsers.some(u => u.id === direct)) return direct;
+
+    let node: HTMLElement | null = video.parentElement;
+    for (let depth = 0; depth < 6 && node; depth++) {
+        const img = node.querySelector('img[src*="/avatars/"]') as HTMLImageElement | null;
+        if (img?.src) {
+            const m = img.src.match(/\/avatars\/(\d+)\//);
+            if (m && activeCamUsers.some(u => u.id === m[1])) return m[1];
+        }
+
+        const label = (node.getAttribute("aria-label") || node.textContent || "").toLowerCase();
+        if (label) {
+            for (const u of activeCamUsers) {
+                const dn = u.display_name.toLowerCase();
+                const un = u.username.toLowerCase();
+                if ((dn && label.includes(dn)) || (un && label.includes(un))) {
+                    return u.id;
+                }
+            }
+        }
+        node = node.parentElement;
+    }
+
+    if (activeCamUsers.length === 1) return activeCamUsers[0].id;
+    return null;
+}
+
+function captureAndSendFrames() {
+    if (!camCfg.show_cameras) return;
+    const activeCamUsers = lastParticipants.filter(p => p.camera_on);
+    if (activeCamUsers.length === 0) return;
+
+    ensureCanvas();
+    if (!canvas || !ctx) return;
+
+    const videos = Array.from(document.querySelectorAll("video")).filter(
+        v => v.readyState >= 2 && v.videoWidth > 0 && v.videoHeight > 0
+    );
+    if (videos.length === 0) return;
+
+    const fw = canvas.width;
+    const fh = canvas.height;
+    const targetRatio = fw / fh;
+    const used = new Set<string>();
+
+    for (const video of videos) {
+        const userId = matchVideoToUserId(video, activeCamUsers);
+        if (!userId || used.has(userId) || sendingFrame.has(userId)) continue;
+        used.add(userId);
+
+        try {
+            const vw = video.videoWidth;
+            const vh = video.videoHeight;
+            const srcRatio = vw / vh;
+            let sx = 0, sy = 0, sw = vw, sh = vh;
+            if (srcRatio > targetRatio) {
+                sw = vh * targetRatio;
+                sx = (vw - sw) / 2;
+            } else {
+                sh = vw / targetRatio;
+                sy = (vh - sh) / 2;
+            }
+            ctx.drawImage(video, sx, sy, sw, sh, 0, 0, fw, fh);
+            const jpegBase64 = canvas.toDataURL("image/jpeg", camCfg.quality);
+
+            sendingFrame.add(userId);
+            fetch(FRAME_URL, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ user_id: userId, jpeg_base64: jpegBase64 }),
+            })
+                .catch(() => {})
+                .finally(() => sendingFrame.delete(userId));
+        } catch {
+            // ignore tainted or unready video
+        }
+    }
+}
+
+function onSpeaking(event: any) {
+    const userId = event?.userId ? String(event.userId) : null;
+    if (!userId) return;
+    if (event.speakingFlags > 0) speakingUsers.add(userId);
+    else speakingUsers.delete(userId);
+    sendState(true);
+}
+
+function onVoiceUpdate() {
+    sendState(true);
+}
+
+export default definePlugin({
+    name: "DiscordOverlayBridge",
+    description: "Conecta Vesktop con discord-overlay-linux (voz, cámaras en vivo y FPS/calidad dinámicos).",
+    authors: [{ name: "arce", id: 0n }],
+
+    start() {
+        FluxDispatcher.subscribe("SPEAKING", onSpeaking);
+        FluxDispatcher.subscribe("VOICE_STATE_UPDATES", onVoiceUpdate);
+        FluxDispatcher.subscribe("VOICE_CHANNEL_SELECT", onVoiceUpdate);
+        stateTimer = window.setInterval(() => sendState(false), 1000);
+        configTimer = window.setInterval(syncConfig, 2000);
+        restartFrameTimer();
+        syncConfig();
+        sendState(true);
+    },
+
+    stop() {
+        FluxDispatcher.unsubscribe("SPEAKING", onSpeaking);
+        FluxDispatcher.unsubscribe("VOICE_STATE_UPDATES", onVoiceUpdate);
+        FluxDispatcher.unsubscribe("VOICE_CHANNEL_SELECT", onVoiceUpdate);
+        if (stateTimer !== null) {
+            clearInterval(stateTimer);
+            stateTimer = null;
+        }
+        if (configTimer !== null) {
+            clearInterval(configTimer);
+            configTimer = null;
+        }
+        if (frameTimer !== null) {
+            clearInterval(frameTimer);
+            frameTimer = null;
+        }
+        speakingUsers.clear();
+        sendingFrame.clear();
+        lastParticipants = [];
+        lastPayload = "";
+    },
+});

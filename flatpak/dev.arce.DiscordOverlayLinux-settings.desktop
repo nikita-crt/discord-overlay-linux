@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Discord Overlay Settings
+Comment=Personaliza temas, posición, FPS y calidad del overlay
+Exec=discord-overlay-linux --settings
+Icon=dev.arce.DiscordOverlayLinux
+Terminal=false
+Categories=Settings;Utility;

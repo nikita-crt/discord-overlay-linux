@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Discord Overlay
+Comment=Overlay flotante de voz y cámaras para Vesktop y Discord (Wayland)
+Exec=discord-overlay-linux
+Icon=dev.arce.DiscordOverlayLinux
+Terminal=false
+Categories=Network;Utility;
+StartupNotify=false
