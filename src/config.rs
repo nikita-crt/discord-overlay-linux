@@ -46,6 +46,8 @@ pub struct OverlayConfig {
     pub access_token: String,
     /// Local HTTP bridge port for Vesktop/Vencord (zero OAuth2 required).
     pub bridge_port: u16,
+    /// Target Wayland monitor connector name (e.g. "eDP-1", "HDMI-A-1"). Empty = compositor default.
+    pub monitor: String,
     pub theme: ThemePreset,
     pub anchor: AnchorPosition,
     pub orientation: Orientation,
@@ -81,6 +83,7 @@ impl Default for OverlayConfig {
             client_secret: String::new(),
             access_token: String::new(),
             bridge_port: 17420,
+            monitor: String::new(),
             theme: ThemePreset::Discord,
             anchor: AnchorPosition::TopLeft,
             orientation: Orientation::Vertical,

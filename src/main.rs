@@ -55,9 +55,15 @@ fn main() {
         APP_ID
     };
 
+    let flags = if settings_mode || demo_mode {
+        ApplicationFlags::NON_UNIQUE
+    } else {
+        ApplicationFlags::FLAGS_NONE
+    };
+
     let app = Application::builder()
         .application_id(app_id)
-        .flags(ApplicationFlags::NON_UNIQUE)
+        .flags(flags)
         .build();
 
     app.connect_activate(move |app| {

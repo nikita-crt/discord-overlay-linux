@@ -22,6 +22,54 @@ fn apply_css(provider: &CssProvider, cfg: &OverlayConfig) {
     provider.load_from_string(&cfg.build_css());
 }
 
+fn list_monitors() -> Vec<(String, String)> {
+    let mut result = vec![(String::new(), "Auto (principal)".to_string())];
+    let Some(display) = gdk::Display::default() else {
+        return result;
+    };
+    let monitors = display.monitors();
+    for i in 0..monitors.n_items() {
+        let Some(obj) = monitors.item(i) else { continue };
+        let Ok(mon) = obj.downcast::<gdk::Monitor>() else { continue };
+        let connector = mon
+            .connector()
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| format!("monitor-{i}"));
+        let geo = mon.geometry();
+        let model = mon.model().map(|s| s.to_string()).unwrap_or_default();
+        let label = if model.is_empty() {
+            format!("{connector} ({}×{})", geo.width(), geo.height())
+        } else {
+            format!("{connector} — {model} ({}×{})", geo.width(), geo.height())
+        };
+        result.push((connector, label));
+    }
+    result
+}
+
+fn apply_monitor(window: &ApplicationWindow, target: &str) {
+    let trimmed = target.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("auto") {
+        window.set_monitor(None);
+        return;
+    }
+    let Some(display) = gdk::Display::default() else {
+        return;
+    };
+    let monitors = display.monitors();
+    for i in 0..monitors.n_items() {
+        let Some(obj) = monitors.item(i) else { continue };
+        let Ok(mon) = obj.downcast::<gdk::Monitor>() else { continue };
+        let conn = mon.connector().map(|s| s.to_string()).unwrap_or_default();
+        let model = mon.model().map(|s| s.to_string()).unwrap_or_default();
+        if conn.eq_ignore_ascii_case(trimmed) || (!model.is_empty() && model.eq_ignore_ascii_case(trimmed)) {
+            window.set_monitor(Some(&mon));
+            return;
+        }
+    }
+    window.set_monitor(None);
+}
+
 fn apply_layer_anchor(window: &ApplicationWindow, cfg: &OverlayConfig) {
     let edges = [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right];
     for edge in edges {
@@ -338,6 +386,7 @@ pub fn build_overlay_window(
     window.set_layer(Layer::Overlay);
     window.set_keyboard_mode(KeyboardMode::None);
     window.set_exclusive_zone(-1);
+    apply_monitor(&window, &initial_cfg.monitor);
     apply_layer_anchor(&window, &initial_cfg);
 
     let css_provider = CssProvider::new();
@@ -463,6 +512,7 @@ pub fn build_overlay_window(
             *stamp_c.borrow_mut() = current_stamp;
             let new_cfg = OverlayConfig::load_or_create();
             apply_css(&css_c, &new_cfg);
+            apply_monitor(&win_c, &new_cfg.monitor);
             apply_layer_anchor(&win_c, &new_cfg);
             apply_click_through(&win_c, new_cfg.click_through && !new_cfg.edit_position);
             if let Ok(mut cs) = cam_settings_c.lock() {
@@ -675,6 +725,38 @@ pub fn build_settings_window(app: &Application) {
         }
         glib::ControlFlow::Continue
     });
+
+    // Monitor selector (live updates config.toml)
+    let monitors = list_monitors();
+    let monitor_labels: Vec<&str> = monitors.iter().map(|(_, lbl)| lbl.as_str()).collect();
+    let monitor_list = StringList::new(&monitor_labels);
+    let monitor_dd = DropDown::new(Some(monitor_list), None::<gtk4::Expression>);
+    let initial_mon_idx = monitors
+        .iter()
+        .position(|(conn, _)| conn.eq_ignore_ascii_case(&initial.monitor))
+        .unwrap_or(0) as u32;
+    monitor_dd.set_selected(initial_mon_idx);
+
+    let mon_row = GtkBox::new(GtkOrientation::Horizontal, 10);
+    let mon_lbl = Label::new(Some("Monitor"));
+    mon_lbl.set_halign(Align::Start);
+    mon_row.append(&mon_lbl);
+    monitor_dd.set_hexpand(true);
+    mon_row.append(&monitor_dd);
+    container.append(&mon_row);
+
+    let monitors_rc = Rc::new(monitors);
+    {
+        let mons_c = monitors_rc.clone();
+        monitor_dd.connect_selected_notify(move |dd| {
+            let idx = dd.selected() as usize;
+            if let Some((conn, _)) = mons_c.get(idx) {
+                let mut cfg = OverlayConfig::load_or_create();
+                cfg.monitor = conn.clone();
+                let _ = cfg.save();
+            }
+        });
+    }
 
     // Visual 3x3 position selector (live updates config.toml)
     let pos_heading = Label::new(Some("Posición en pantalla (clic para mover al instante)"));
@@ -922,8 +1004,13 @@ pub fn build_settings_window(app: &Application) {
 
     let anchor_save = anchor_state.clone();
     let edit_pos_save = edit_pos_toggle.clone();
+    let mons_save = monitors_rc.clone();
+    let mon_dd_save = monitor_dd.clone();
     save_btn.connect_clicked(move |_| {
         let mut cfg = OverlayConfig::default();
+        if let Some((conn, _)) = mons_save.get(mon_dd_save.selected() as usize) {
+            cfg.monitor = conn.clone();
+        }
         cfg.theme = match theme_dd.selected() {
             0 => ThemePreset::Discord,
             1 => ThemePreset::Minimal,
