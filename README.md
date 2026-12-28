@@ -17,7 +17,7 @@ Built for compositors supporting `wlr-layer-shell` (`niri`, Sway, Hyprland, KDE 
 ## Build from source (Arch Linux)
 ```bash
 sudo pacman -S rust gtk4-layer-shell
-git clone https://github.com/santiagoarce-rgb/discord-overlay-linux.git
+git clone https://github.com/nikita-crt/discord-overlay-linux.git
 cd discord-overlay-linux
 cargo build --release
 ```
