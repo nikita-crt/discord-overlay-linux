@@ -18,6 +18,22 @@ Built for compositors supporting `wlr-layer-shell` (`niri`, Sway, Hyprland, KDE 
 - **Demo mode (`--demo`)** to test and style the overlay without joining a call.
 - **Legacy Discord IPC mode (`--ipc`)** available if you configure `client_id` + `client_secret`.
 
+## Download & Run (AppImage — recommended)
+No sandbox setup or `gtk4-layer-shell` install needed:
+
+1. Download **`BunnyOverlay-0.3.0-x86_64.AppImage`** from [Releases](https://github.com/nikita-crt/discord-overlay-linux/releases/latest).
+2. Make it executable and launch the settings panel:
+   ```bash
+   chmod +x BunnyOverlay-0.3.0-x86_64.AppImage
+   ./BunnyOverlay-0.3.0-x86_64.AppImage --settings
+   ```
+3. Click **Iniciar Overlay**, then **Conectar con Vesktop** (or install the permanent Vencord plugin below).
+
+### Build the AppImage yourself
+```bash
+./scripts/build-appimage.sh
+```
+
 ## Build from source (Arch Linux)
 ```bash
 sudo pacman -S rust gtk4-layer-shell
@@ -57,23 +73,8 @@ Add to `~/.config/niri/config.kdl`:
 spawn-at-startup "discord-overlay"
 ```
 
-## Flatpak Packaging
-A complete Flatpak manifest and desktop assets are included in `flatpak/`:
-
-```bash
-# Install flatpak-builder + GNOME 48 SDK + Rust extension
-sudo pacman -S flatpak-builder
-flatpak install flathub org.gnome.Platform//48 org.gnome.Sdk//48 org.freedesktop.Sdk.Extension.rust-stable//24.08
-
-# Build & install locally
-flatpak-builder --user --install --force-clean build-dir flatpak/io.github.nikita_crt.BunnyOverlay.yml
-
-# Run
-flatpak run io.github.nikita_crt.BunnyOverlay
-flatpak run io.github.nikita_crt.BunnyOverlay --settings
-```
-
-> **Note:** For strict offline Flathub submissions, replace `sha256: SKIP` in `flatpak/io.github.nikita_crt.BunnyOverlay.yml` with the real SHA-256 of `gtk4-layer-shell v1.3.0`, add `<screenshots>` to the metainfo, and generate `cargo-sources.json` using `flatpak-cargo-generator`.
+## Flatpak (archived for now)
+Flathub requires ~2 months of public repository history before accepting new submissions. All Flatpak packaging files (manifest, `cargo-sources.json`, metainfo, icon, and submission guide) are safely archived under [`archive/flatpak/`](archive/flatpak/) so we can revisit Flathub once the repo matures.
 
 ## Customization
 - Config file: `~/.config/discord-overlay-linux/config.toml`
