@@ -9,7 +9,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 VENCORD_DIR="${1:-$HOME/Vencord}"
 PLUGIN_DIR="$VENCORD_DIR/src/userplugins/bunnyOverlayBridge"
-VESKTOP_SETTINGS="$HOME/.config/vesktop/settings.json"
+VESKTOP_STATE="$HOME/.config/vesktop/state.json"
 
 for tool in git node pnpm python3; do
     if ! command -v "$tool" >/dev/null 2>&1; then
@@ -34,18 +34,18 @@ pnpm install --frozen-lockfile
 pnpm build
 
 DIST_DIR="$VENCORD_DIR/dist"
-if [ -f "$VESKTOP_SETTINGS" ]; then
-    python3 - "$VESKTOP_SETTINGS" "$DIST_DIR" <<'EOF'
+if [ -f "$VESKTOP_STATE" ]; then
+    python3 - "$VESKTOP_STATE" "$DIST_DIR" <<'EOF'
 import json, sys, pathlib
-settings_path = pathlib.Path(sys.argv[1])
+state_path = pathlib.Path(sys.argv[1])
 dist_dir = sys.argv[2]
-data = json.loads(settings_path.read_text())
+data = json.loads(state_path.read_text())
 data["vencordDir"] = dist_dir
-settings_path.write_text(json.dumps(data, indent=4) + "\n")
-print(f"Updated {settings_path} -> vencordDir = {dist_dir}")
+state_path.write_text(json.dumps(data, indent=4) + "\n")
+print(f"Updated {state_path} -> vencordDir = {dist_dir}")
 EOF
 else
-    echo "Vesktop settings.json not found at $VESKTOP_SETTINGS."
+    echo "Vesktop state.json not found at $VESKTOP_STATE."
     echo "Set your custom Vencord dist path in Vesktop Settings -> Developer Options:"
     echo "  $DIST_DIR"
 fi
