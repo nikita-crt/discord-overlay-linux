@@ -1,5 +1,5 @@
 use crate::avatars;
-use crate::bridge::{CameraSettings, CameraSettingsStore, FrameStore};
+use crate::bridge::{self, CameraSettings, CameraSettingsStore, FrameStore, HeartbeatStore};
 use crate::config::{AnchorPosition, Orientation, OverlayConfig, ThemePreset};
 use crate::discord_ipc::{ConnectionStatus, OverlayState, VoiceParticipant};
 use gtk4::cairo::Region;
@@ -410,6 +410,7 @@ pub fn build_overlay_window(
     rx: Receiver<OverlayState>,
     frames: FrameStore,
     cam_settings: CameraSettingsStore,
+    heartbeat: HeartbeatStore,
     demo_mode: bool,
 ) {
     let window = ApplicationWindow::builder()
@@ -539,6 +540,7 @@ pub fn build_overlay_window(
     let frame_ver_c = frame_ver_rc.clone();
     let cam_settings_c = cam_settings.clone();
     let cam_pics_c = cam_pics_rc.clone();
+    let heartbeat_c = heartbeat.clone();
 
     glib::timeout_add_local(Duration::from_millis(16), move || {
         let mut needs_rebuild = false;
@@ -547,6 +549,23 @@ pub fn build_overlay_window(
         while let Ok(new_state) = rx.try_recv() {
             *state_c.borrow_mut() = new_state;
             needs_rebuild = true;
+        }
+
+        // Auto-clear stale participants/cameras if Vesktop disconnects (> 6s without heartbeat)
+        if !demo_mode {
+            let last = heartbeat_c.load(std::sync::atomic::Ordering::Relaxed);
+            if last > 0 && bridge::now_unix_secs().saturating_sub(last) > 6 {
+                let mut st = state_c.borrow_mut();
+                if !st.participants.is_empty() {
+                    st.participants.clear();
+                    st.status = ConnectionStatus::Disconnected("Vesktop desconectado".to_string());
+                    if let Ok(mut fg) = frames_c.lock() {
+                        fg.1.clear();
+                        fg.0 = fg.0.wrapping_add(1);
+                    }
+                    needs_rebuild = true;
+                }
+            }
         }
 
         if let Ok(guard) = frames_c.lock() {

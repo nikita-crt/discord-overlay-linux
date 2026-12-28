@@ -10,15 +10,21 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-fn now_unix_secs() -> u64 {
+/// Latest JPEG frame bytes per Discord user_id, plus a monotonic version counter.
+pub type FrameStore = Arc<Mutex<(u64, HashMap<String, Vec<u8>>)>>;
+
+pub type HeartbeatStore = Arc<AtomicU64>;
+
+pub fn new_heartbeat_store() -> HeartbeatStore {
+    Arc::new(AtomicU64::new(0))
+}
+
+pub fn now_unix_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
 }
-
-/// Latest JPEG frame bytes per Discord user_id, plus a monotonic version counter.
-pub type FrameStore = Arc<Mutex<(u64, HashMap<String, Vec<u8>>)>>;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct CameraSettings {
@@ -341,6 +347,7 @@ pub fn spawn_bridge_server(
     tx: Sender<OverlayState>,
     frames: FrameStore,
     cam_settings: CameraSettingsStore,
+    last_seen: HeartbeatStore,
 ) {
     thread::spawn(move || {
         let addr = format!("127.0.0.1:{port}");
@@ -361,7 +368,6 @@ pub fn spawn_bridge_server(
         };
 
         let label = format!("bridge:{port}");
-        let last_seen = Arc::new(AtomicU64::new(0));
         for incoming in listener.incoming() {
             if let Ok(stream) = incoming {
                 let tx = tx.clone();

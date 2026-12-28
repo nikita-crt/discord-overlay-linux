@@ -76,6 +76,7 @@ fn main() {
         let (tx, rx) = mpsc::channel();
         let frames = bridge::new_frame_store();
         let cam_settings = bridge::new_camera_settings_store(&cfg);
+        let heartbeat = bridge::new_heartbeat_store();
 
         let initial_state = if demo_mode {
             OverlayState::demo()
@@ -88,14 +89,20 @@ fn main() {
             );
             OverlayState::empty(ConnectionStatus::WaitingForSocket)
         } else {
-            bridge::spawn_bridge_server(cfg.bridge_port, tx, frames.clone(), cam_settings.clone());
+            bridge::spawn_bridge_server(
+                cfg.bridge_port,
+                tx,
+                frames.clone(),
+                cam_settings.clone(),
+                heartbeat.clone(),
+            );
             OverlayState::empty(ConnectionStatus::Connected(format!(
                 "bridge:{}",
                 cfg.bridge_port
             )))
         };
 
-        ui::build_overlay_window(app, cfg, initial_state, rx, frames, cam_settings, demo_mode);
+        ui::build_overlay_window(app, cfg, initial_state, rx, frames, cam_settings, heartbeat, demo_mode);
     });
 
     // Pass empty argv so GTK doesn't complain about our custom CLI flags.
