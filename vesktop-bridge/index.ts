@@ -1,16 +1,21 @@
 /*
- * Vencord UserPlugin: DiscordOverlayBridge (Fase 2+: voz + cámaras con auto-sync FPS/resolución)
- * Sincroniza FPS, resolución y calidad JPEG desde http://127.0.0.1:17420/config
+ * Vencord UserPlugin: BunnyOverlayBridge
+ * Connects Vesktop/Vencord with Bunny Overlay (voice + live cameras + auto-sync FPS/resolution).
+ * No OAuth2, no client_secret, 100% local.
  */
 
-import definePlugin from "@utils/types";
-import { FluxDispatcher, SelectedChannelStore, UserStore, ChannelStore } from "@webpack/common";
+import { definePluginSettings } from "@api/Settings";
+import definePlugin, { OptionType } from "@utils/types";
 import { findStoreLazy } from "@webpack";
+import { ChannelStore, FluxDispatcher, SelectedChannelStore, UserStore } from "@webpack/common";
 
-const BASE_URL = "http://127.0.0.1:17420";
-const STATE_URL = `${BASE_URL}/state`;
-const FRAME_URL = `${BASE_URL}/frame`;
-const CONFIG_URL = `${BASE_URL}/config`;
+const settings = definePluginSettings({
+    port: {
+        type: OptionType.NUMBER,
+        description: "Local HTTP bridge port used by Bunny Overlay",
+        default: 17420,
+    },
+});
 
 const VoiceStateStore = findStoreLazy("VoiceStateStore");
 
@@ -52,6 +57,11 @@ let overlayOnline = false;
 let canvas: HTMLCanvasElement | null = null;
 let ctx: CanvasRenderingContext2D | null = null;
 
+function baseUrl() {
+    const port = Number(settings.store.port) || 17420;
+    return `http://127.0.0.1:${port}`;
+}
+
 function ensureCanvas() {
     if (!canvas) {
         canvas = document.createElement("canvas");
@@ -72,7 +82,7 @@ function restartFrameTimer() {
 
 async function syncConfig() {
     try {
-        const resp = await fetch(CONFIG_URL);
+        const resp = await fetch(`${baseUrl()}/config`);
         if (!resp.ok) {
             overlayOnline = false;
             return;
@@ -138,7 +148,7 @@ function sendState(force = false) {
     if (!force && json === lastPayload) return;
     lastPayload = json;
 
-    fetch(STATE_URL, {
+    fetch(`${baseUrl()}/state`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: json,
@@ -213,7 +223,7 @@ function captureAndSendFrames() {
             const jpegBase64 = canvas.toDataURL("image/jpeg", camCfg.quality);
 
             sendingFrame.add(userId);
-            fetch(FRAME_URL, {
+            fetch(`${baseUrl()}/frame`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ user_id: userId, jpeg_base64: jpegBase64 }),
@@ -239,9 +249,10 @@ function onVoiceUpdate() {
 }
 
 export default definePlugin({
-    name: "DiscordOverlayBridge",
-    description: "Conecta Vesktop con discord-overlay-linux (voz, cámaras en vivo y FPS/calidad dinámicos).",
-    authors: [{ name: "arce", id: 0n }],
+    name: "BunnyOverlayBridge",
+    description: "Connects Vesktop with Bunny Overlay (voice, live cameras, auto-sync FPS/resolution, zero OAuth2).",
+    authors: [{ name: "nikita-crt", id: 0n }],
+    settings,
 
     start() {
         FluxDispatcher.subscribe("SPEAKING", onSpeaking);
@@ -274,5 +285,6 @@ export default definePlugin({
         sendingFrame.clear();
         lastParticipants = [];
         lastPayload = "";
+        overlayOnline = false;
     },
 });

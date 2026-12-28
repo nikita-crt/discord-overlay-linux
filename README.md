@@ -41,7 +41,11 @@ cargo build --release
 2. In Vesktop, press `Ctrl+Shift+I` → **Console**, paste, and press Enter.
 3. Join a voice call (and optionally turn on cameras).
 
-For a permanent Vencord UserPlugin build, see `vesktop-bridge/index.ts`.
+For a permanent Vencord UserPlugin (no DevTools paste needed), run:
+```bash
+./vesktop-bridge/install-vencord-plugin.sh /mnt/BIG_GAMES/projects/Vencord
+```
+*(Requires `git`, `nodejs`, and `pnpm`. After restarting Vesktop, enable **BunnyOverlayBridge** in `User Settings → Vencord → Plugins`.)*
 
 ### Autostart on `niri` (optional)
 Add to `~/.config/niri/config.kdl`:
