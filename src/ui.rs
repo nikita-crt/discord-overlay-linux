@@ -8,8 +8,8 @@ use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
     Align, Application, ApplicationWindow, Box as GtkBox, Button, CheckButton, CssProvider,
-    DropDown, Entry, Grid, Label, Orientation as GtkOrientation, Picture, Scale, ScrolledWindow,
-    SpinButton, StringList, ToggleButton,
+    DropDown, Entry, GestureDrag, Grid, Label, Orientation as GtkOrientation, Picture, Scale,
+    ScrolledWindow, SpinButton, StringList, ToggleButton,
 };
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use std::cell::RefCell;
@@ -359,6 +359,66 @@ pub fn build_overlay_window(
     let stamp_rc = Rc::new(RefCell::new(OverlayConfig::last_modified_stamp()));
     let frame_ver_rc = Rc::new(RefCell::new(0u64));
 
+    // Allow dragging the overlay directly with the mouse while "Vista de posición" is active.
+    let drag = GestureDrag::new();
+    drag.set_button(1);
+    let drag_start_margins = Rc::new(RefCell::new((initial_cfg.margin_x, initial_cfg.margin_y)));
+
+    {
+        let cfg_c = cfg_rc.clone();
+        let start_c = drag_start_margins.clone();
+        drag.connect_drag_begin(move |_, _, _| {
+            let c = cfg_c.borrow();
+            *start_c.borrow_mut() = (c.margin_x, c.margin_y);
+        });
+    }
+
+    {
+        let cfg_c = cfg_rc.clone();
+        let start_c = drag_start_margins.clone();
+        let win_c = window.clone();
+        drag.connect_drag_update(move |_, dx, dy| {
+            let mut c = cfg_c.borrow_mut();
+            if !c.edit_position {
+                return;
+            }
+            let (sx, sy) = *start_c.borrow();
+            let next_x = match c.anchor {
+                AnchorPosition::TopRight | AnchorPosition::Right | AnchorPosition::BottomRight => {
+                    (sx as f64 - dx).round() as i32
+                }
+                AnchorPosition::TopLeft | AnchorPosition::Left | AnchorPosition::BottomLeft => {
+                    (sx as f64 + dx).round() as i32
+                }
+                AnchorPosition::Top | AnchorPosition::Center | AnchorPosition::Bottom => sx,
+            };
+            let next_y = match c.anchor {
+                AnchorPosition::BottomLeft | AnchorPosition::Bottom | AnchorPosition::BottomRight => {
+                    (sy as f64 - dy).round() as i32
+                }
+                AnchorPosition::TopLeft | AnchorPosition::Top | AnchorPosition::TopRight => {
+                    (sy as f64 + dy).round() as i32
+                }
+                AnchorPosition::Left | AnchorPosition::Center | AnchorPosition::Right => sy,
+            };
+            c.margin_x = next_x.clamp(0, 1800);
+            c.margin_y = next_y.clamp(0, 1000);
+            apply_layer_anchor(&win_c, &c);
+        });
+    }
+
+    {
+        let cfg_c = cfg_rc.clone();
+        drag.connect_drag_end(move |_, _, _| {
+            let c = cfg_c.borrow();
+            if c.edit_position {
+                let _ = c.save();
+            }
+        });
+    }
+
+    window.add_controller(drag);
+
     render_state(&root, &window, &initial_state, &initial_cfg, &frames);
 
     window.connect_realize({
@@ -583,7 +643,7 @@ pub fn build_settings_window(app: &Application) {
         (2, 2, "↘", AnchorPosition::BottomRight),
     ];
 
-    let edit_pos_toggle = ToggleButton::with_label("Vista de posición (mostrar marco)");
+    let edit_pos_toggle = ToggleButton::with_label("Vista de posición (mostrar marco y arrastrar)");
     edit_pos_toggle.set_active(initial.edit_position);
     container.append(&edit_pos_toggle);
 
