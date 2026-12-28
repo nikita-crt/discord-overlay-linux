@@ -1046,10 +1046,15 @@ pub fn build_settings_window(app: &Application, auto_start_overlay: bool) {
 
     let live_status_c = live_status_lbl.clone();
     let toggle_btn_c = toggle_overlay_btn.clone();
+    let connect_btn_vis_c = connect_btn.clone();
+    let steps_vis_c = steps_lbl.clone();
     let running_poll_c = overlay_running.clone();
     glib::timeout_add_local(Duration::from_millis(250), move || {
         while let Ok((is_online, text)) = status_rx.try_recv() {
+            let vesktop_live = text.starts_with('🟢');
             live_status_c.set_text(text);
+            connect_btn_vis_c.set_visible(!vesktop_live);
+            steps_vis_c.set_visible(!vesktop_live);
             *running_poll_c.borrow_mut() = is_online;
             if is_online {
                 toggle_btn_c.set_label("Detener Overlay");

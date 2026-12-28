@@ -113,7 +113,7 @@ dependencies = [
 
 [[package]]
 name = "discord-overlay-linux"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "dirs",
  "gtk4",
