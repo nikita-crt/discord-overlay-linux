@@ -26,6 +26,11 @@
   <url type="homepage">https://github.com/nikita-crt/discord-overlay-linux</url>
   <url type="bugtracker">https://github.com/nikita-crt/discord-overlay-linux/issues</url>
   <releases>
+    <release version="0.4.2" date="2026-12-28">
+      <description>
+        <p>Read the exact Discord user.id directly from each &lt;video&gt; tile's React Fiber props, permanently fixing swapped camera feeds regardless of nicknames, custom fonts, DOM order, or speaking state.</p>
+      </description>
+    </release>
     <release version="0.4.1" date="2026-12-28">
       <description>
         <p>Fixed swapped camera feeds when speaking: video-to-user matcher now stops at the single-video tile boundary and requires a unique match instead of climbing into the shared call grid.</p>

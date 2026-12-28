@@ -112,7 +112,37 @@
         }).catch(() => {});
     }
 
+    function getUserIdFromReactFiber(video, activeCamUsers) {
+        const validIds = new Set(activeCamUsers.map((u) => u.id));
+        const key = Object.keys(video).find(
+            (k) => k.startsWith("__reactFiber$") || k.startsWith("__reactInternalInstance$")
+        );
+        if (!key) return null;
+
+        let fiber = video[key];
+        for (let i = 0; i < 25 && fiber; i++) {
+            const p = fiber.memoizedProps;
+            if (p) {
+                const candidate =
+                    p.user?.id ??
+                    p.participant?.user?.id ??
+                    p.stream?.ownerId ??
+                    p.userId ??
+                    p.participantId;
+                if (candidate != null) {
+                    const s = String(candidate);
+                    if (validIds.has(s)) return s;
+                }
+            }
+            fiber = fiber.return;
+        }
+        return null;
+    }
+
     function matchVideoToUserId(video, activeCamUsers) {
+        const fiberId = getUserIdFromReactFiber(video, activeCamUsers);
+        if (fiberId) return fiberId;
+
         const direct = video.closest("[data-user-id]")?.getAttribute("data-user-id");
         if (direct && activeCamUsers.some((u) => u.id === direct)) return direct;
 

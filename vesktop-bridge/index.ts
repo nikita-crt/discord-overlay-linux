@@ -168,11 +168,43 @@ function sendState(force = false) {
     }).catch(() => {});
 }
 
+function getUserIdFromReactFiber(video: HTMLVideoElement, activeCamUsers: BridgeUser[]): string | null {
+    const validIds = new Set(activeCamUsers.map(u => u.id));
+    const key = Object.keys(video).find(
+        k => k.startsWith("__reactFiber$") || k.startsWith("__reactInternalInstance$")
+    );
+    if (!key) return null;
+
+    let fiber: any = (video as any)[key];
+    for (let i = 0; i < 25 && fiber; i++) {
+        const p = fiber.memoizedProps;
+        if (p) {
+            const candidate =
+                p.user?.id ??
+                p.participant?.user?.id ??
+                p.stream?.ownerId ??
+                p.userId ??
+                p.participantId;
+            if (candidate != null) {
+                const s = String(candidate);
+                if (validIds.has(s)) return s;
+            }
+        }
+        fiber = fiber.return;
+    }
+    return null;
+}
+
 function matchVideoToUserId(video: HTMLVideoElement, activeCamUsers: BridgeUser[]): string | null {
+    // 1. Most reliable: read the exact Discord user.id from the video's React Fiber tree
+    const fiberId = getUserIdFromReactFiber(video, activeCamUsers);
+    if (fiberId) return fiberId;
+
+    // 2. Direct DOM attribute if present
     const direct = video.closest("[data-user-id]")?.getAttribute("data-user-id");
     if (direct && activeCamUsers.some(u => u.id === direct)) return direct;
 
-    // Walk up ONLY while the container owns this single <video> (never climb into the shared grid!)
+    // 3. Walk up ONLY while the container owns this single <video> (never climb into the shared grid!)
     let node: HTMLElement | null = video.parentElement;
     for (let depth = 0; depth < 8 && node; depth++) {
         if (node.querySelectorAll("video").length > 1) break;
@@ -183,21 +215,21 @@ function matchVideoToUserId(video: HTMLVideoElement, activeCamUsers: BridgeUser[
             if (m && activeCamUsers.some(u => u.id === m[1])) return m[1];
         }
 
-        const label = (node.getAttribute("aria-label") || "").toLowerCase();
+        const label = (node.getAttribute("aria-label") || "").normalize("NFKD").toLowerCase();
         if (label) {
             const matches = activeCamUsers.filter(u => {
-                const dn = u.display_name.toLowerCase();
-                const un = u.username.toLowerCase();
+                const dn = u.display_name.normalize("NFKD").toLowerCase();
+                const un = u.username.normalize("NFKD").toLowerCase();
                 return (dn && label.includes(dn)) || (un && label.includes(un));
             });
             if (matches.length === 1) return matches[0].id;
         }
 
-        const text = (node.textContent || "").trim().toLowerCase();
+        const text = (node.textContent || "").trim().normalize("NFKD").toLowerCase();
         if (text) {
             const matches = activeCamUsers.filter(u => {
-                const dn = u.display_name.toLowerCase();
-                const un = u.username.toLowerCase();
+                const dn = u.display_name.normalize("NFKD").toLowerCase();
+                const un = u.username.normalize("NFKD").toLowerCase();
                 return (dn && text.includes(dn)) || (un && text.includes(un));
             });
             if (matches.length === 1) return matches[0].id;
