@@ -857,7 +857,7 @@ pub fn build_settings_window(app: &Application, auto_start_overlay: bool) {
             if *restart_c.borrow() {
                 if let Some(appimage) = updater::current_appimage_path() {
                     let _ = std::process::Command::new("pkill")
-                        .args(["-f", "--overlay"])
+                        .args(["-f", "--", "--overlay"])
                         .status();
                     let _ = std::process::Command::new(appimage).spawn();
                     app_c.quit();
@@ -993,7 +993,7 @@ pub fn build_settings_window(app: &Application, auto_start_overlay: bool) {
                     let _ = child.wait();
                 } else {
                     let _ = std::process::Command::new("pkill")
-                        .args(["-f", "--overlay"])
+                        .args(["-f", "--", "--overlay"])
                         .status();
                 }
                 *running_c.borrow_mut() = false;
