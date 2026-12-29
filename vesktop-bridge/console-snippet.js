@@ -118,12 +118,14 @@
         );
         if (!key) return false;
         let fiber = video[key];
-        for (let i = 0; i < 25 && fiber; i++) {
+        for (let i = 0; i < 12 && fiber; i++) {
             const p = fiber.memoizedProps;
             if (p) {
+                if (p.participant?.type === 0 || (p.user?.id && !p.stream && p.streamType !== "screen")) {
+                    return false;
+                }
                 if (p.stream?.streamType === "screen" || p.streamType === "screen") return true;
-                if (p.participant?.type === 1 || p.isStream === true || p.isApplicationStream === true) return true;
-                if (typeof p.streamKey === "string" && p.streamKey.startsWith("guild:")) return true;
+                if (p.participant?.type === 1 || p.isApplicationStream === true) return true;
             }
             fiber = fiber.return;
         }
