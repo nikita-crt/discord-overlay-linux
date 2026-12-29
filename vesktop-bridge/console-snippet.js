@@ -196,9 +196,17 @@
         const videos = [];
         for (const d of docs) {
             for (const v of Array.from(d.querySelectorAll("video"))) {
-                if (v.readyState >= 2 && v.videoWidth > 0 && v.videoHeight > 0) videos.push(v);
+                if (v.paused || v.readyState < 2 || v.videoWidth <= 0 || v.videoHeight <= 0) continue;
+                const rect = v.getBoundingClientRect();
+                if (rect.width <= 0 || rect.height <= 0) continue;
+                videos.push(v);
             }
         }
+        videos.sort((a, b) => {
+            const ra = a.getBoundingClientRect();
+            const rb = b.getBoundingClientRect();
+            return rb.width * rb.height - ra.width * ra.height;
+        });
         return videos;
     }
 

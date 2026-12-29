@@ -52,7 +52,7 @@ let camCfg: CameraConfig = {
 const speakingUsers = new Set<string>();
 const lastSpokeAt = new Map<string, number>();
 let currentEffectiveFps = 15;
-const sendingFrame = new Set<string>();
+const sendingFrame = new Map<string, number>();
 let stateTimer: number | null = null;
 let frameTimer: number | null = null;
 let configTimer: number | null = null;
@@ -262,11 +262,22 @@ function getActiveVideos(): HTMLVideoElement[] {
     const videos: HTMLVideoElement[] = [];
     for (const d of docs) {
         for (const v of Array.from(d.querySelectorAll("video"))) {
-            if (v.readyState >= 2 && v.videoWidth > 0 && v.videoHeight > 0) {
-                videos.push(v);
+            if (v.paused || v.readyState < 2 || v.videoWidth <= 0 || v.videoHeight <= 0) {
+                continue;
             }
+            const rect = v.getBoundingClientRect();
+            if (rect.width <= 0 || rect.height <= 0) {
+                continue;
+            }
+            videos.push(v);
         }
     }
+    // Prefer larger visible video tiles if a user has multiple <video> elements
+    videos.sort((a, b) => {
+        const ra = a.getBoundingClientRect();
+        const rb = b.getBoundingClientRect();
+        return rb.width * rb.height - ra.width * ra.height;
+    });
     return videos;
 }
 
@@ -319,7 +330,12 @@ function captureAndSendFrames() {
 }
 
 function sendVideoFrame(video: HTMLVideoElement, userId: string) {
-    if (!canvas || !ctx || sendingFrame.has(userId)) return;
+    if (!canvas || !ctx) return;
+    const now = Date.now();
+    const inFlightSince = sendingFrame.get(userId);
+    if (inFlightSince !== undefined && now - inFlightSince < 1500) {
+        return;
+    }
     const fw = canvas.width;
     const fh = canvas.height;
     const targetRatio = fw / fh;
@@ -339,7 +355,7 @@ function sendVideoFrame(video: HTMLVideoElement, userId: string) {
         ctx.drawImage(video, sx, sy, sw, sh, 0, 0, fw, fh);
         const jpegBase64 = canvas.toDataURL("image/jpeg", camCfg.quality);
 
-        sendingFrame.add(userId);
+        sendingFrame.set(userId, now);
         fetch(`${baseUrl()}/frame`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -347,9 +363,13 @@ function sendVideoFrame(video: HTMLVideoElement, userId: string) {
             signal: AbortSignal.timeout(1000),
         })
             .catch(() => {})
-            .finally(() => sendingFrame.delete(userId));
+            .finally(() => {
+                if (sendingFrame.get(userId) === now) {
+                    sendingFrame.delete(userId);
+                }
+            });
     } catch {
-        // ignore tainted or unready video
+        sendingFrame.delete(userId);
     }
 }
 
