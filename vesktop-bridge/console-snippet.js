@@ -112,6 +112,24 @@
         }).catch(() => {});
     }
 
+    function isScreenShareVideo(video) {
+        const key = Object.keys(video).find(
+            (k) => k.startsWith("__reactFiber$") || k.startsWith("__reactInternalInstance$")
+        );
+        if (!key) return false;
+        let fiber = video[key];
+        for (let i = 0; i < 25 && fiber; i++) {
+            const p = fiber.memoizedProps;
+            if (p) {
+                if (p.stream?.streamType === "screen" || p.streamType === "screen") return true;
+                if (p.participant?.type === 1 || p.isStream === true || p.isApplicationStream === true) return true;
+                if (typeof p.streamKey === "string" && p.streamKey.startsWith("guild:")) return true;
+            }
+            fiber = fiber.return;
+        }
+        return false;
+    }
+
     function getUserIdFromReactFiber(video, activeCamUsers) {
         const validIds = new Set(activeCamUsers.map((u) => u.id));
         const key = Object.keys(video).find(
@@ -126,7 +144,6 @@
                 const candidate =
                     p.user?.id ??
                     p.participant?.user?.id ??
-                    p.stream?.ownerId ??
                     p.userId ??
                     p.participantId;
                 if (candidate != null) {
@@ -199,6 +216,7 @@
                 if (v.paused || v.readyState < 2 || v.videoWidth <= 0 || v.videoHeight <= 0) continue;
                 const rect = v.getBoundingClientRect();
                 if (rect.width <= 0 || rect.height <= 0) continue;
+                if (isScreenShareVideo(v)) continue;
                 videos.push(v);
             }
         }
